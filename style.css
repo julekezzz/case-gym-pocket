@@ -43,15 +43,23 @@ button, .file-btn {
   font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
   padding: 7px 14px; cursor: pointer; min-height: 44px; touch-action: manipulation;
 }
-button:hover:not(:disabled), .file-btn:hover { border-color: var(--accent); }
+@media (hover: hover) { button:hover:not(:disabled), .file-btn:hover { border-color: var(--accent); } }
 button:focus-visible, input:focus-visible, .file-btn:focus-within { outline: 3px solid var(--focus); outline-offset: 1px; }
 button:disabled { cursor: default; opacity: .75; }
 button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; }
 button.quiet { background: transparent; }
 .small-btn { padding: 0 10px; line-height: 1.6; }
-button.big { min-width: 9em; font-size: 1.15rem; font-weight: 700; }
-.chips { margin-top: 8px; }
-.chip { min-width: 52px; font-weight: 700; font-size: 1.1rem; }
+button.big { min-width: 9em; font-size: 1.15rem; font-weight: 700; border: 2px solid var(--text); }
+.enter-btn { font-weight: 700; border-width: 2px; }
+.unit-suffix { color: var(--muted); font-weight: 600; white-space: nowrap; }
+.end-btn { padding: 2px 14px; }
+.feedback.quick .compare, .feedback.quick .solution, .feedback.quick .sowhat, .feedback.quick .row { display: none; }
+.feedback.quick .verdict { font-size: 1.4rem; text-align: center; }
+.keypad { display: none; margin-top: 8px; }
+.key { min-height: 52px; min-width: 52px; font-size: 1.3rem; font-weight: 600; padding: 0; border-radius: 10px; }
+.key.unit { background: var(--kbd); }
+.key.fn { background: var(--kbd); }
+.key.enter { grid-column: span 2; font-weight: 800; border: 2px solid var(--text); }
 .file-btn input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .file-btn { position: relative; display: inline-block; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
@@ -123,4 +131,23 @@ pre, .compare, .prompt, .solution li { overflow-wrap: anywhere; }
   .prompt { font-size: 1.1rem; }
   .timer { font-size: 1.3rem; }
   .setting .label { min-width: 0; }
+}
+
+/* Phone rules: compact layout so question + answer + keypad fit 375x667 (see spec/gym.md). Keep last. */
+@media (pointer: coarse) {
+  .keypad { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+  #submit, .keyhint, kbd { display: none !important; }
+  .top { padding: 6px 12px; }
+  .top h1 { font-size: 1rem; }
+  main { padding: 0 12px 24px; }
+  .card { padding: 10px 12px; margin-top: 6px; }
+  .runbar { margin: 2px 0; }
+  .prompt { font-size: .95rem; line-height: 1.3; margin: 2px 0 6px; }
+  #target, #run-clock, .meta, #step2 { display: none; }
+  .runbar { flex-wrap: nowrap; gap: 6px; }
+  .runbar .pill { padding: 1px 8px; }
+  .end-btn { min-height: 44px; }
+  .step, .meta { margin: 4px 0; }
+  .hint { margin: 2px 0; }
+  .answer input { min-height: 48px; }
 }
