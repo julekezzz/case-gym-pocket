@@ -16,7 +16,7 @@
 <main>
   <!-- HOME -------------------------------------------------------------------------------- -->
   <section id="view-home" class="view">
-    <p class="lead">Pick a module. Paper is allowed, as in the interview; there is no calculator here.</p>
+    <p class="lead">Tap a module. Paper is allowed, as in the interview; there is no calculator here.</p>
     <div id="modules" class="modules" role="list"></div>
 
     <div class="settings">
@@ -37,7 +37,7 @@
       </div>
     </div>
 
-    <p class="keys">Keys: <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> start a module · <kbd>T</kbd> sprint length ·
+    <p class="keys keyhint">Keys: <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> start a module · <kbd>T</kbd> sprint length ·
       <kbd>P</kbd> pressure · in a sprint: <kbd>Enter</kbd> submit/next, <kbd>Esc</kbd> end.</p>
 
     <details class="panel" id="data-panel">
@@ -86,7 +86,15 @@
         <p class="step" id="step2" hidden>Step 2: the number</p>
         <div class="row">
           <input id="answer" type="text" inputmode="decimal" spellcheck="false" aria-label="Your answer">
-          <button type="submit" id="submit">Enter</button>
+          <button type="submit" id="submit" class="primary">Enter</button>
+        </div>
+        <div class="row chips" id="chips" aria-label="Quick keys for touch screens">
+          <button type="button" class="chip" data-ins="-" id="chip-neg" aria-label="Plus or minus">±</button>
+          <button type="button" class="chip" data-ins="k">k</button>
+          <button type="button" class="chip" data-ins="m">m</button>
+          <button type="button" class="chip" data-ins="bn">bn</button>
+          <button type="button" class="chip" data-ins="%">%</button>
+          <button type="button" class="chip" data-ins="x">×</button>
         </div>
         <p id="unit-hint" class="hint"></p>
       </form>
@@ -97,13 +105,14 @@
         <ol id="solution" class="solution"></ol>
         <p id="sowhat" class="sowhat"></p>
         <div id="tagger" class="tagger" hidden>
-          <p class="step">What went wrong? (pick one, then <kbd>Enter</kbd>)</p>
+          <p class="step">What went wrong? (tap one, then Next)</p>
           <div id="tags" class="tags"></div>
         </div>
-        <p class="hint">Press <kbd>Enter</kbd> for the next item.</p>
+        <p class="row"><button type="button" id="btn-next" class="primary big">Next</button>
+          <span class="hint keyhint">or press <kbd>Enter</kbd></span></p>
       </div>
     </article>
-    <p class="row end"><button type="button" id="btn-end" class="quiet">End sprint (Esc)</button></p>
+    <p class="row end"><button type="button" id="btn-end" class="quiet">End sprint</button></p>
   </section>
 
   <!-- SUMMARY ----------------------------------------------------------------------------- -->
@@ -115,8 +124,8 @@
     <p id="sum-saved" class="hint"></p>
     <h3>Items</h3>
     <ol id="sum-items" class="items"></ol>
-    <p class="row"><button type="button" id="btn-again">Again (Enter)</button>
-      <button type="button" id="btn-home" class="quiet">Home (Esc)</button></p>
+    <p class="row"><button type="button" id="btn-again" class="primary big">Again</button>
+      <button type="button" id="btn-home" class="quiet">Home</button></p>
   </section>
 </main>
 

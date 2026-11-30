@@ -408,6 +408,7 @@
     run.phase = 'feedback';
     $('answer').disabled = true;
     $('submit').disabled = true;
+    $('answer').blur();
     var res = { id: run.item.id, kind: run.item.kind, level: state[run.mod].level, lang: run.item.lang, ok: ok, seconds: Math.round(secs * 10) / 10,
       answer: run.item.answer, given: isFinite(value) ? value : null, tag: null, reserve: !!run.reserve };
     if (setupOk !== null) { res.setup_ok = setupOk; }
@@ -417,6 +418,8 @@
     showFeedback(res, raw, forcedMiss);
     updateAdaptive(res);
     renderProgress();
+    $('btn-next').textContent = (run.mode === 'items' && run.results.length >= run.n) ? 'Finish' : 'Next';
+    $('btn-next').focus();
   }
 
   function showFeedback(res, raw, forcedMiss) {
@@ -705,6 +708,17 @@
   // ---- wiring ----------------------------------------------------------------------------------
   $('answer-form').addEventListener('submit', function (e) { e.preventDefault(); submitAnswer(false); });
   $('btn-end').onclick = function () { endSprint(); };
+  $('btn-next').onclick = function () { if (run && run.phase === 'feedback') { advance(); } };
+  Array.prototype.forEach.call($('chips').querySelectorAll('.chip'), function (b) {
+    b.onclick = function () {
+      var inp = $('answer');
+      if (inp.disabled) { return; }
+      var ins = b.getAttribute('data-ins');
+      if (ins === '-') { inp.value = inp.value.charAt(0) === '-' ? inp.value.slice(1) : '-' + inp.value; }
+      else { inp.value = inp.value + ins; }
+      inp.focus();
+    };
+  });
   $('btn-again').onclick = function () { startSprint(lastModule); };
   $('btn-home').onclick = function () { show('home'); renderHome(); };
   $('mode-items').onclick = function () { prefs.mode = 'items'; savePrefs(); renderHome(); };
