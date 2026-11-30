@@ -150,6 +150,13 @@
       lang: lang
     };
     item.answer_text = show(item.answer, item.unit, lang);
+    /* Unit rule: every item says "unit given: X" (the question names the unit, so it is printed as a fixed suffix and
+     * never typed) or "unit required" (the magnitude is the point: type k / m / bn or the full number). Only a plain
+     * number or a euro amount of 1,000 or more is ambiguous in magnitude; everything else names its unit. */
+    var amag = Math.abs(item.answer);
+    item.unit_mode = body.unit_mode || (((item.unit === '' || item.unit === '€') && amag >= 1000) ? 'required' : 'given');
+    item.unit_label = item.unit_mode === 'given' ? item.unit : '';
+    item.unit_note = item.unit_mode === 'required' ? 'unit required' : 'unit given: ' + (item.unit_label || 'none');
     if (body.setup) {
       item.setup_options = body.setup.options;
       item.setup_correct = body.setup.correct;

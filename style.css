@@ -51,9 +51,12 @@ button.quiet { background: transparent; }
 .small-btn { padding: 0 10px; line-height: 1.6; }
 button.big { min-width: 9em; font-size: 1.15rem; font-weight: 700; border: 2px solid var(--text); }
 .enter-btn { font-weight: 700; border-width: 2px; }
-.unit-suffix { color: var(--muted); font-weight: 600; white-space: nowrap; }
+.field { position: relative; flex: 1; min-width: 0; display: flex; }
+.answer input { width: 100%; padding-right: 3.8em; }
+.unit-suffix { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); pointer-events: none; color: var(--muted); font-weight: 700; font-size: 1.1rem; white-space: nowrap; max-width: 6em; overflow: hidden; }
+.timerow, .pause-btn, .pause { display: none; }
 .end-btn { padding: 2px 14px; }
-.feedback.quick .compare, .feedback.quick .solution, .feedback.quick .sowhat, .feedback.quick .row { display: none; }
+.feedback.quick .fbbody > :not(.verdict), .feedback.quick .nextrow { display: none; }
 .feedback.quick .verdict { font-size: 1.4rem; text-align: center; }
 .keypad { display: none; margin-top: 8px; }
 .key { min-height: 52px; min-width: 52px; font-size: 1.3rem; font-weight: 600; padding: 0; border-radius: 10px; }
@@ -133,21 +136,54 @@ pre, .compare, .prompt, .solution li { overflow-wrap: anywhere; }
   .setting .label { min-width: 0; }
 }
 
-/* Phone rules: compact layout so question + answer + keypad fit 375x667 (see spec/gym.md). Keep last. */
+/* Phone rules (spec/gym.md): during a sprint the screen is three zones that never scroll: slim top bar + timer row,
+ * the question (large, high), and the answer field + keypad anchored at the bottom in thumb reach. Keep this block last. */
 @media (pointer: coarse) {
-  .keypad { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+  body.running { overflow: hidden; overscroll-behavior: none; }
+  body.running .top { display: none; }
   #submit, .keyhint, kbd { display: none !important; }
   .top { padding: 6px 12px; }
   .top h1 { font-size: 1rem; }
   main { padding: 0 12px 24px; }
-  .card { padding: 10px 12px; margin-top: 6px; }
-  .runbar { margin: 2px 0; }
-  .prompt { font-size: .95rem; line-height: 1.3; margin: 2px 0 6px; }
-  #target, #run-clock, .meta, #step2 { display: none; }
-  .runbar { flex-wrap: nowrap; gap: 6px; }
-  .runbar .pill { padding: 1px 8px; }
-  .end-btn { min-height: 44px; }
-  .step, .meta { margin: 4px 0; }
-  .hint { margin: 2px 0; }
-  .answer input { min-height: 48px; }
+  #view-run:not([hidden]) {
+    position: fixed; inset: 0; z-index: 5; display: flex; flex-direction: column; box-sizing: border-box;
+    height: 100vh; height: 100dvh; background: var(--bg);
+    padding: calc(6px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
+  }
+  #run-module, #run-level, #run-clock, #timer, #target, .meta, #step2, #unit-hint { display: none; }
+  .runbar { flex: none; flex-wrap: nowrap; gap: 8px; margin: 0; }
+  #run-progress { font-size: 1.15rem; font-weight: 700; color: var(--text); }
+  .pause-btn { display: inline-block; }
+  .pause-btn, .end-btn { min-height: 44px; padding: 2px 16px; }
+  .timerow { display: flex; align-items: center; gap: 12px; flex: none; margin: 4px 0 8px; }
+  .ring { width: 30px; height: 30px; flex: none; transform: rotate(-90deg); }
+  .ring-bg { fill: none; stroke: var(--line); stroke-width: 4; }
+  .ring-fg { fill: none; stroke: var(--accent); stroke-width: 4; stroke-linecap: round; stroke-dasharray: 100.53; stroke-dashoffset: 0; transition: stroke-dashoffset .1s linear; }
+  .ring-fg.near { stroke: var(--warn); }
+  .ring-fg.over { stroke: var(--bad); }
+  .pbar { flex: 1; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+  .pbar-fill { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+  #view-run .card { flex: 1; min-height: 0; display: flex; flex-direction: column; background: none; border: 0; padding: 0; margin: 0; }
+  .prompt { flex: 0 1 auto; min-height: 0; overflow-y: auto; margin: 4px 0 0; font-size: 1.65rem; font-weight: 700; line-height: 1.25; text-align: left; }
+  .prompt.long { font-size: 1.5rem; }
+  #setup { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+  .answer { flex: none; margin-top: auto; }
+  .answer .row { display: flex; gap: 8px; }
+  .answer input { min-height: 56px; font-size: 1.5rem; border-radius: 14px; }
+  .keypad { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 8px; }
+  .key { height: clamp(52px, 9.2dvh, 64px); min-height: 52px; font-size: 1.5rem; border-radius: 12px; }
+  .key.unit.need { border-color: var(--accent); }
+  .key:disabled { opacity: .35; }
+  .key.enter { grid-column: span 3; }
+  #feedback:not([hidden]) { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 0; margin: 0; padding: 0; }
+  .fbbody { flex: 1; min-height: 0; overflow-y: auto; }
+  .feedback.quick .fbbody { display: flex; align-items: center; justify-content: center; }
+  .feedback.quick .verdict { font-size: 2.2rem; }
+  .nextrow { flex: none; margin: 8px 0 0; }
+  #btn-next { width: 100%; min-height: 64px; font-size: 1.4rem; }
+  .phase-feedback #answer-form { display: none; }
+  .tags { gap: 4px; }
+  .tag { min-height: 44px; font-size: .9rem; }
+  .pause:not([hidden]) { position: absolute; inset: 0; z-index: 10; background: var(--bg); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
+  .pause-title { font-size: 2rem; font-weight: 700; margin: 0; }
 }

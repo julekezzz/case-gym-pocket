@@ -21,7 +21,7 @@
     { tag: 'arithmetic slip', key: 'a', label: 'Arithmetic slip' },
     { tag: 'setup', key: 'u', label: 'Setup (wrong formula)' },
     { tag: 'misread', key: 'm', label: 'Misread the question' },
-    { tag: 'order of magnitude', key: 'o', label: 'Unit / order of magnitude (unit missing or wrong)' }
+    { tag: 'order of magnitude', key: 'o', label: 'Order of magnitude (wrong k / m / bn)' }
   ];
   var AUTO_MS = 700;
   var KEY_STATE = 'casegym.trainer.state.v1', KEY_HISTORY = 'casegym.trainer.history.v1',
@@ -116,33 +116,14 @@
     var sameMagnitude = Math.round(Math.log10(Math.abs(value / item.answer))) === 0;
     return rel <= item.tolerance && sameMagnitude && (value > 0) === (item.answer > 0);
   }
-  /* Units: % and × and scale items (million, miljard, ...) need their unit typed; a wrong unit is a miss.
-   * Currency and word units (€, years, bottles) are printed next to the input, so they are not typed. */
-  var PCT_WORDS = { percent: 1, procent: 1, pct: 1 }, TIMES_WORDS = { times: 1, keer: 1, maal: 1 };
-  function neededUnit(item) {
-    if (item.unit === '%') { return '%'; }
-    if (item.unit === '×') { return '×'; }
-    if (UNIT_SCALE[item.unit]) { return 'scale'; }
-    return null;
-  }
-  function unitOk(raw, item) {
-    var s = String(raw || '').trim().toLowerCase().replace(/(\d)\s+(?=\d{3}(?!\d))/g, '$1');
-    var m = /^([-−–+]|minus\s+)?\s*[€$]?\s*(\d[\d.,]*)\s*(%|×|x(?![a-z]))?\s*([a-z]+)?/.exec(s);
-    if (!m) { return true; }
-    var sym = m[3] || '', word = m[4] || '';
-    var isPct = sym === '%' || !!PCT_WORDS[word], isTimes = sym === '×' || sym === 'x' || !!TIMES_WORDS[word];
-    var isScale = Object.prototype.hasOwnProperty.call(SCALE_WORDS, word);
-    var need = neededUnit(item);
-    if (need === '%') { return isPct && !isScale; }
-    if (need === '×') { return isTimes && !isScale; }
-    if (need === 'scale') { return isScale && !isPct && !isTimes; }
-    return !isPct && !isTimes;   // a % or × typed on an item that has neither is a wrong unit
-  }
+  /* Units: an item either names its unit ("unit given": printed as a fixed suffix, never typed) or the magnitude is the
+   * point ("unit required": type k / m / bn or the full number; a wrong magnitude is a miss, tagged order of magnitude). */
+  function unitRequired(item) { return item.unit_mode === 'required'; }
   function suggestTag(value, item, setupChoice) {
     if (setupChoice && !setupChoice.correct) { return setupChoice.error || 'setup'; }
     if (!isFinite(value) || value === 0) { return 'misread'; }
     var ratio = Math.abs(value / item.answer), k = Math.round(Math.log10(ratio));
-    if (k !== 0 && Math.abs(ratio / Math.pow(10, k) - 1) <= Math.max(0.05, item.tolerance * 2)) { return 'scale'; }
+    if (k !== 0 && Math.abs(ratio / Math.pow(10, k) - 1) <= Math.max(0.05, item.tolerance * 2)) { return unitRequired(item) ? 'order of magnitude' : 'scale'; }
     if (item.unit === '%' && item.tags && item.tags.indexOf('% base') >= 0) { return '% base'; }
     return 'arithmetic slip';
   }
@@ -227,6 +208,7 @@
   function show(name) {
     view = name;
     ['home', 'run', 'summary'].forEach(function (v) { $('view-' + v).hidden = v !== name; });
+    document.body.classList.toggle('running', name === 'run');   // phone layout: title, chips and badge only on home
   }
 
   function renderConn() {
@@ -364,25 +346,26 @@
     $('item-lang').hidden = item.lang !== 'nl';
     $('prompt').textContent = item.prompt;
     $('prompt').setAttribute('lang', item.lang);
+    $('prompt').classList.toggle('long', item.prompt.length > 150);
     if (run.autoTimer) { clearTimeout(run.autoTimer); run.autoTimer = null; }
+    run.paused = 0;
+    $('pause').hidden = true;
     $('feedback').hidden = true;
     $('feedback').classList.remove('quick');
     $('tagger').hidden = true;
-    $('keypad').hidden = false;
+    $('view-run').classList.remove('phase-feedback');
     configureKeypad(item);
     var t = target(run.mod, s.level);
     $('target').textContent = 'Target ' + t + ' s per item at L' + s.level + ' (program heuristic)' + (run.pressure ? ' · pressure mode: miss at ' + 2 * t + ' s' : '');
     var form = $('answer-form'), input = $('answer');
     input.value = '';
     input.disabled = false;
-    input.placeholder = item.lang === 'nl' ? 'antwoord (komma = decimaal)' : 'answer';
-    var need = neededUnit(item);
-    $('unit-hint').textContent = [item.unit_hint, item.lang === 'nl' ? 'decimal comma: 3,5 miljard' : '',
-      need === '%' ? 'unit needed: %' : need === '×' ? 'unit needed: ×' : need === 'scale' ? 'unit needed: k / m / ' + (item.lang === 'nl' ? 'mld' : 'bn') : 'k / m / ' + (item.lang === 'nl' ? 'mld' : 'bn') + ' are fine']
+    input.placeholder = isTouch() ? (item.lang === 'nl' ? 'Gebruik het toetsenbord' : 'Use the keypad') : (item.lang === 'nl' ? 'antwoord (komma = decimaal)' : 'answer');
+    $('unit-hint').textContent = [item.unit_note, item.unit_hint, item.lang === 'nl' ? 'decimal comma: 3,5 miljard' : '']
       .filter(function (x) { return x; }).join(' · ');
-    var suffix = $('unit-suffix'), wordUnit = item.unit && item.unit !== '%' && item.unit !== '×' && !UNIT_SCALE[item.unit];
-    suffix.hidden = !wordUnit;
-    suffix.textContent = wordUnit ? item.unit : '';
+    var suffix = $('unit-suffix'), label = item.unit_mode === 'given' ? item.unit_label : '';
+    suffix.hidden = !label;
+    suffix.textContent = label;
     $('submit').disabled = false;
     if (item.setup_options) {
       run.phase = 'setup';
@@ -429,6 +412,7 @@
   }
 
   function submitAnswer(forcedMiss) {
+    if (run && run.paused) { return; }
     if (!run || run.phase !== 'answer') {
       if (forcedMiss && run && run.phase === 'setup') { run.setupChoice = null; } else { return; }
     }
@@ -441,9 +425,7 @@
     var secs = (Date.now() - run.itemStart) / 1000;
     var setupOk = run.item.setup_options ? !!(run.setupChoice && run.setupChoice.correct) : null;
     var numOk = isCorrect(value, run.item);
-    var uOk = forcedMiss ? true : unitOk(raw, run.item);
-    var ok = numOk && setupOk !== false && !forcedMiss && uOk;
-    run.unitBad = !uOk;
+    var ok = numOk && setupOk !== false && !forcedMiss;
     var level = state[run.mod].level;
     var quick = !!(prefs.auto && ok && secs <= target(run.mod, level));
     run.value = value;
@@ -452,8 +434,7 @@
     $('submit').disabled = true;
     $('answer').blur();
     var res = { id: run.item.id, kind: run.item.kind, level: state[run.mod].level, lang: run.item.lang, ok: ok, seconds: Math.round(secs * 10) / 10,
-      answer: run.item.answer, given: isFinite(value) ? value : null, tag: null, reserve: !!run.reserve, auto: quick };
-    if (!uOk) { res.unit_ok = false; }
+      answer: run.item.answer, given: isFinite(value) ? value : null, tag: null, reserve: !!run.reserve, auto: quick, unit_mode: run.item.unit_mode };
     if (setupOk !== null) { res.setup_ok = setupOk; }
     if (forcedMiss) { res.timeout = true; }
     run.results.push(res);
@@ -472,12 +453,12 @@
     var item = run.item;
     $('feedback').hidden = false;
     $('feedback').classList.toggle('quick', !!quick);
-    $('keypad').hidden = true;
+    $('view-run').classList.add('phase-feedback');
     var v = $('verdict');
     if (quick) { v.textContent = '✓ ' + fmtSecs(res.seconds); v.className = 'verdict good'; }
-    else if (run.unitBad && isCorrect(run.value, item) && res.setup_ok !== false) { v.textContent = 'Right number, unit missing or wrong (' + (neededUnit(item) === 'scale' ? 'k / m / bn' : neededUnit(item) || 'none needed') + ') · counted as a miss'; v.className = 'verdict bad'; }
     else if (res.ok) { v.textContent = 'Correct · ' + fmtSecs(res.seconds); v.className = 'verdict good'; }
     else if (forcedMiss) { v.textContent = 'Out of time (2× target) · counted as a miss'; v.className = 'verdict bad'; }
+    else if (suggestTag(run.value, item, null) === 'order of magnitude') { v.textContent = 'Wrong magnitude (k / m / bn) · counted as a miss'; v.className = 'verdict bad'; }
     else if (res.setup_ok === false && isCorrect(run.value, item)) { v.textContent = 'Right number, wrong setup · counted as a miss'; v.className = 'verdict bad'; }
     else { v.textContent = 'Not quite · ' + fmtSecs(res.seconds); v.className = 'verdict bad'; }
     var tgt = target(run.mod, res.level);
@@ -489,7 +470,6 @@
     $('sowhat').textContent = item.sowhat ? 'So what: ' + item.sowhat : '';
     if (!res.ok) {
       var suggested = suggestTag(run.value, item, run.setupChoice);
-      if (run.unitBad) { suggested = 'order of magnitude'; }
       if (forcedMiss) { suggested = run.item.setup_options && !run.setupChoice ? 'setup' : 'arithmetic slip'; }
       renderTags(suggested);
       $('tagger').hidden = false;
@@ -556,6 +536,9 @@
   function renderProgress() {
     if (!run) { return; }
     var done = run.results.length;
+    var itemNo = Math.min(done + (run.phase === 'feedback' ? 0 : 1), run.n);
+    $('btn-end').textContent = isTouch() ? 'Leave' : 'End';
+    if (isTouch()) { $('run-progress').textContent = run.mode === 'items' ? itemNo + '/' + run.n : String(done); return; }
     $('run-progress').textContent = run.mode === 'items' ? 'Item ' + Math.min(done + (run.phase === 'feedback' ? 0 : 1), run.n) + ' / ' + run.n
       : done + ' done';
   }
@@ -568,8 +551,15 @@
       $('run-clock').textContent = left > 0 ? fmtClock(left) + ' left' : 'time up: finish this item';
       if (left <= 0) { run.timeUp = true; }
     } else { $('run-clock').textContent = fmtClock((now - run.started) / 1000); }
+    if (run.paused) { return; }
+    var frac = run.mode === 'items' ? run.results.length / run.n : Math.min(1, (now - run.started) / 1000 / SPRINT_SECONDS);
+    $('pbar-fill').style.width = Math.round(frac * 100) + '%';
     if (run.phase === 'feedback') { return; }
     var secs = (now - run.itemStart) / 1000, t = $('timer');
+    var left = Math.max(0, Math.min(1, 1 - secs / tgt)), fg = $('ring-fg');
+    fg.style.strokeDashoffset = String(100.53 * (1 - left));
+    fg.setAttribute('class', 'ring-fg' + (secs > tgt ? ' over' : (left < 0.25 ? ' near' : '')));
+    $('ring').setAttribute('aria-label', fmtSecs(secs));
     if (run.pressure) {
       var rem = tgt - secs;
       t.textContent = rem >= 0 ? fmtSecs(rem) : '+' + fmtSecs(-rem);
@@ -593,6 +583,7 @@
     if (tick) { clearInterval(tick); tick = null; }
     var r = run;
     if (r.autoTimer) { clearTimeout(r.autoTimer); }
+    $('pause').hidden = true;
     run = null;
     if (!r.results.length) { show('home'); renderHome(); return; }
     var items = r.results.length, correct = r.results.filter(function (x) { return x.ok; }).length;
@@ -613,7 +604,7 @@
         if (x.setup_ok === false) { o.setup_ok = false; }
         if (x.timeout) { o.timeout = true; }
         if (x.reserve) { o.reserve = true; }
-        if (x.unit_ok === false) { o.unit_ok = false; }
+        if (x.unit_mode) { o.unit_mode = x.unit_mode; }
         o.auto = !!x.auto;
         return o;
       })
@@ -734,14 +725,20 @@
   // ---- on-screen keypad (touch devices) ---------------------------------------------------------
   function isTouch() { try { return !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches); } catch (e) { return false; } }
   function configureKeypad(item) {
-    var nl = item.lang === 'nl', touch = isTouch();
+    var nl = item.lang === 'nl', touch = isTouch(), need = item.unit_mode === 'required';
     $('key-sep').textContent = nl ? ',' : '.';
     $('key-m').textContent = nl ? 'mln' : 'm';
     $('key-bn').textContent = nl ? 'mld' : 'bn';
     $('key-m').setAttribute('data-k', nl ? 'mln' : 'm');
     $('key-bn').setAttribute('data-k', nl ? 'mld' : 'bn');
+    var pct = $('key-pct');   // the % slot holds × only for an item whose answer is a multiple
+    pct.textContent = item.unit === '×' ? '×' : '%';
+    pct.setAttribute('data-k', item.unit === '×' ? '×' : '%');
+    // unit keys take part only when the magnitude is the point; otherwise the unit is a fixed suffix
+    ['key-k', 'key-m', 'key-bn'].forEach(function (id) { $(id).disabled = !need; $(id).classList.toggle('need', need); });
+    pct.disabled = true;
     $('answer').setAttribute('inputmode', touch ? 'none' : 'decimal');
-    $('key-enter').textContent = 'Enter';
+    $('key-enter').textContent = 'Submit';
   }
   function pressKey(k) {
     var inp = $('answer');
@@ -798,6 +795,17 @@
   // ---- wiring ----------------------------------------------------------------------------------
   $('answer-form').addEventListener('submit', function (e) { e.preventDefault(); submitAnswer(false); });
   $('btn-end').onclick = function () { endSprint(); };
+  $('btn-pause').onclick = function () {
+    if (!run || run.paused || run.phase === 'feedback') { return; }
+    run.paused = Date.now();
+    $('pause').hidden = false;
+  };
+  $('btn-resume').onclick = function () {
+    if (!run || !run.paused) { return; }
+    var d = Date.now() - run.paused;
+    run.itemStart += d; run.started += d; run.paused = 0;
+    $('pause').hidden = true;
+  };
   $('btn-next').onclick = function () { if (run && run.phase === 'feedback') { advance(); } };
   $('btn-again').onclick = function () { startSprint(lastModule); };
   $('btn-home').onclick = function () { show('home'); renderHome(); };
@@ -835,6 +843,6 @@
   });
 
   // exposed for quick checks in the console (no globals otherwise)
-  window.GymApp = { parseAnswer: parseAnswer, isCorrect: isCorrect, suggestTag: suggestTag, unitOk: unitOk,
+  window.GymApp = { parseAnswer: parseAnswer, isCorrect: isCorrect, suggestTag: suggestTag,
     currentItem: function () { return run && run.item ? { item: run.item, phase: run.phase, level: state[run.mod].level, target: target(run.mod, state[run.mod].level) } : null; } };
 })();
