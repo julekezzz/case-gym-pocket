@@ -138,6 +138,17 @@ pre, .compare, .prompt, .solution li { overflow-wrap: anywhere; }
 
 /* Phone rules (spec/gym.md): during a sprint the screen is three zones that never scroll: slim top bar + timer row,
  * the question (large, high), and the answer field + keypad anchored at the bottom in thumb reach. Keep this block last. */
+/* Levels tab (home) */
+.hometabs { display: flex; margin: 0 0 12px; }
+.hometabs .seg-btn { flex: 1; min-height: 44px; }
+.levels { display: flex; flex-direction: column; gap: 12px; }
+.lvlcard p { margin: 0; }
+.lvlnow { font-weight: 600; }
+.lvl { border-top: 1px solid var(--line); }
+.lvl summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 600; }
+.lvl.now summary { color: var(--accent); }
+.lvl p { margin: 2px 0 8px; overflow-wrap: anywhere; }
+
 @media (pointer: coarse) {
   body.running { overflow: hidden; overscroll-behavior: none; }
   body.running .top { display: none; }

@@ -24,6 +24,11 @@
 <main>
   <!-- HOME -------------------------------------------------------------------------------- -->
   <section id="view-home" class="view">
+    <div class="seg hometabs" role="tablist" aria-label="Home sections">
+      <button type="button" id="tab-train" class="seg-btn on" role="tab" aria-selected="true">Train</button>
+      <button type="button" id="tab-levels" class="seg-btn" role="tab" aria-selected="false">Levels</button>
+    </div>
+    <div id="pane-train">
     <p class="lead">Tap a module. Paper is allowed, as in the interview; there is no calculator here.</p>
     <div id="modules" class="modules" role="list"></div>
 
@@ -71,6 +76,8 @@
 
     <p class="foot">Time targets are <strong>program heuristics</strong> (this program's own pacing goals, not official
       figures): Arithmetic L3 ≤ 20 s, Case Math L3 ≤ 90 s per item. L3 = interview baseline; L4+ = distinctive.</p>
+    </div>
+    <div id="pane-levels" class="levels" hidden></div>
   </section>
 
   <!-- RUN --------------------------------------------------------------------------------- -->
@@ -166,12 +173,14 @@
   </section>
 </main>
 
+<script src="generators/levels.js"></script>
 <script>window.CASE_GYM_POCKET = true;</script>
 <script src="generators/common.js"></script>
 <script src="generators/arithmetic.js"></script>
 <script src="generators/casemath.js"></script>
 <script src="generators/scale.js"></script>
 <script src="synccode.js"></script>
+<script src="progression.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

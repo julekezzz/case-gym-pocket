@@ -11,10 +11,9 @@
     { key: 'casemath', letter: 'B', title: 'Case Math', blurb: 'Word problems: pick the setup, then the number.', defaultN: 8 },
     { key: 'scale', letter: 'C', title: 'Scale & Units (incl. Dutch)', blurb: 'Million/billion, miljard/biljoen, per unit vs total, per month vs per year.', defaultN: 20 }
   ];
-  /* Seconds per item, by level 1..5. Program heuristics: only the L3 values for A (20 s) and B (90 s) come from the
-   * spec; the rest are this program's own pacing steps around them. */
-  var TARGETS = { arithmetic: [30, 25, 20, 15, 12], casemath: [150, 120, 90, 75, 60], scale: [30, 25, 20, 15, 12] };
-  var WINDOW = 20, PROMOTE_ACC = 0.9, DEMOTE_ACC = 0.75, SPRINT_SECONDS = 600;
+  /* Pacing and promotion constants live in generators/levels.js (one source, also read by tools/progression.py). */
+  var L = window.GymLevels;
+  var TARGETS = L.TARGETS, WINDOW = L.WINDOW, PROMOTE_ACC = L.PROMOTE_ACC, DEMOTE_ACC = L.DEMOTE_ACC, SPRINT_SECONDS = L.SPRINT_SECONDS;
   var TAGS = [
     { tag: 'scale', key: 's', label: 'Scale (zeros, million/billion)' },
     { tag: '% base', key: 'b', label: '% base (wrong denominator)' },
@@ -208,7 +207,8 @@
   function show(name) {
     view = name;
     ['home', 'run', 'summary'].forEach(function (v) { $('view-' + v).hidden = v !== name; });
-    document.body.classList.toggle('running', name === 'run');   // phone layout: title, chips and badge only on home
+    document.body.classList.toggle('running', name === 'run');
+    if (name === 'home' && homeTab === 'levels') { renderLevels(); }   // phone layout: title, chips and badge only on home
   }
 
   function renderConn() {
@@ -222,6 +222,59 @@
     $('btn-flush').hidden = !(server.up && n);
     $('data-status').textContent = (n ? n + ' sprint result(s) not yet in data/gym_log.jsonl. ' : 'Nothing waiting to be sent. ') +
       (server.up ? '' : POCKET ? 'Tap "Export sync code" and paste it at home with: ./gym import <code>.' : 'Export JSON to keep a backup; import it later with the server running to merge it (duplicates are skipped).');
+  }
+
+  function winSummary(win) {   // [correct, items, median seconds] of the promotion window; travels with the sync code
+    var ok = win.filter(function (x) { return x.ok; }).length;
+    return [ok, win.length, win.length ? Math.round(median(win.map(function (x) { return x.s; })) * 10) / 10 : 0];
+  }
+
+  /* ---- Levels tab: every progression rule of the gym and where you are now (data from progression.js, built from the code) ---- */
+  var homeTab = 'train';
+  function setTab(t) {
+    homeTab = t;
+    $('pane-train').hidden = t !== 'train';
+    $('pane-levels').hidden = t !== 'levels';
+    ['train', 'levels'].forEach(function (k) {
+      var b = $('tab-' + k);
+      b.classList.toggle('on', k === t);
+      b.setAttribute('aria-selected', k === t ? 'true' : 'false');
+    });
+    if (t === 'levels') { renderLevels(); }
+  }
+  function renderLevels() {
+    var box = $('pane-levels'), P = window.GYM_PROGRESSION;
+    clear(box);
+    if (!P) { box.appendChild(el('p', 'muted', 'Level data is missing from this build.')); return; }
+    var c = P.gym.constants;
+    box.appendChild(el('p', 'muted small', P.note));
+    MODULES.forEach(function (m) {
+      var info = P.gym.modules[m.key], s = state[m.key], win = s.window;
+      var card = el('section', 'module lvlcard');
+      card.appendChild(el('strong', null, m.letter + '. ' + info.title));
+      card.appendChild(el('p', 'lvlnow', 'Level ' + s.level + ' of 5 · target ' + target(m.key, s.level) + ' s per item'));
+      var prog;
+      if (!win.length) { prog = '0/' + WINDOW + ' at this level · ' + WINDOW + ' more items before the promotion check'; }
+      else {
+        var ok = win.filter(function (x) { return x.ok; }).length;
+        prog = win.length + '/' + WINDOW + ' at this level · ' + Math.round(100 * ok / win.length) + '% · median ' +
+          Math.round(median(win.map(function (x) { return x.s; }))) + ' s vs target ' + target(m.key, s.level) + ' s';
+        if (win.length < WINDOW) { prog += ' · ' + (WINDOW - win.length) + ' more items before the promotion check'; }
+      }
+      card.appendChild(el('p', 'small', prog));
+      card.appendChild(el('p', 'small muted', P.gym.rules.up + ' ' + P.gym.rules.down + ' ' + P.gym.rules.reset));
+      info.levels.forEach(function (lv) {
+        var d = el('details', 'lvl' + (lv.level === s.level ? ' now' : ''));
+        if (lv.level === s.level) { d.open = true; }
+        d.appendChild(el('summary', null, 'L' + lv.level + ' · ' + lv.target_s + ' s' + (lv.level === s.level ? ' · you are here' : '')));
+        d.appendChild(el('p', null, lv.note));
+        d.appendChild(el('p', 'small', 'Example: ' + lv.example.prompt + '  →  ' + lv.example.answer_text + '  (' + lv.example.unit_note + ')'));
+        card.appendChild(d);
+      });
+      box.appendChild(card);
+    });
+    box.appendChild(el('p', 'foot', 'Targets and thresholds are program heuristics (' + c.WINDOW + '-item window, ' + Math.round(c.PROMOTE_ACC * 100) +
+      '% up, below ' + Math.round(c.DEMOTE_ACC * 100) + '% down), not official standards.'));
   }
 
   function renderHome() {
@@ -597,6 +650,7 @@
       accuracy: Math.round(correct / items * 1000) / 1000,
       median_seconds: Math.round(median(r.results.map(function (x) { return x.seconds; })) * 10) / 10,
       level_start: r.levelStart, level_end: state[r.mod].level, level_changes: r.levelChanges, tags: tags,
+      lvl_win: winSummary(state[r.mod].window),
       pressure: r.pressure, sprint: r.mode === 'time' ? '10min' : r.n + ' items', source: viaServer() ? 'trainer' : 'trainer-file',
       results: r.results.map(function (x) {
         var o = { id: x.id, kind: x.kind, level: x.level, ok: x.ok, s: x.seconds };
@@ -646,8 +700,8 @@
     lv.appendChild(el('h3', null, 'Level changes'));
     if (!rec.level_changes.length) {
       var s = state[r.mod], n = s.window.length;
-      lv.appendChild(el('p', 'muted', 'None. ' + (n < WINDOW ? (WINDOW - n) + ' more item(s) at this level before the next promotion check.'
-        : 'Promotion needs ≥ 90% of the last 20 correct and a median ≤ ' + tgt + ' s; below 75% drops a level.')));
+      lv.appendChild(el('p', 'muted', n < WINDOW ? (WINDOW - n) + ' more item' + (WINDOW - n === 1 ? '' : 's') + ' before the promotion check (needs ≥ ' + Math.round(PROMOTE_ACC * 100) + '% of the last ' + WINDOW + ' and a median ≤ ' + tgt + ' s).'
+        : 'Promotion check runs after every item: ≥ ' + Math.round(PROMOTE_ACC * 100) + '% of the last ' + WINDOW + ' correct and a median ≤ ' + tgt + ' s; below ' + Math.round(DEMOTE_ACC * 100) + '% drops a level.'));
     } else {
       rec.level_changes.forEach(function (c) {
         lv.appendChild(el('p', null, 'L' + c.from + ' → L' + c.to + ' after item ' + c.after + ' (last 20: ' + Math.round(c.accuracy * 100) + '%, median ' + fmtSecs(c.median_seconds) + ')'));
@@ -819,6 +873,8 @@
   $('autoadv').onclick = function () { prefs.auto = !prefs.auto; savePrefs(); renderHome(); };
   $('btn-export').onclick = exportJson;
   $('btn-code').onclick = exportCode;
+  $('tab-train').onclick = function () { setTab('train'); };
+  $('tab-levels').onclick = function () { setTab('levels'); };
   $('btn-copy').onclick = copyCode;
   $('file-import').addEventListener('change', function (e) {
     var f = e.target.files && e.target.files[0];

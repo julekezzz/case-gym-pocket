@@ -540,13 +540,21 @@
     cannibalisation: cannibal, churn: churn, capacity: capacity, perpetuity: perpetuity, cost_per_unit: costPerUnit,
     price_volume: priceVolume
   };
+  /* What changes per level, in plain words (shown in the Levels view; checked against the code by tests). */
+  var LEVEL_NOTES = [
+    'One-step business formulas with round inputs: breakeven (sales needed before the fixed cost is paid back), payback, margin, market sizing, share, churn, capacity, perpetuity, cost per unit.',
+    'Two-digit inputs. Adds cannibalisation (a new product steals sales from your own old one, so the gain is smaller than it looks) and price-versus-volume effects.',
+    'Bigger volumes (tens or hundreds of thousands of units) and prices in steps of 5, so the numbers stop being tidy.',
+    'Tens of thousands of units with variable cost as a share of price and fixed costs added on; euro amounts shown the way slides show them (€m).',
+    'Extra twists: a profit target on top of breakeven, monthly fixed costs against a yearly answer, variable cost as a percentage. More steps, so more places to slip.'
+  ];
   function kindsFor(level) {
     var k = ['breakeven', 'payback', 'margin', 'market_sizing', 'market_share', 'churn', 'capacity', 'perpetuity', 'cost_per_unit'];
     if (level >= 2) { k = k.concat(['cannibalisation', 'price_volume']); }
     return k;
   }
   return {
-    module: 'casemath', title: 'Case Math', kinds: Object.keys(GEN), kindsFor: kindsFor,
+    module: 'casemath', title: 'Case Math', kinds: Object.keys(GEN), kindsFor: kindsFor, levelNotes: LEVEL_NOTES,
     generate: C.makeGenerate('casemath', GEN, kindsFor), mulberry32: C.mulberry32
   };
 });

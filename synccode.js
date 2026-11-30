@@ -8,7 +8,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
   var PREFIX = 'CG1.';
-  var KEYS = ['id', 'date', 'module', 'items', 'correct', 'seconds', 'accuracy', 'level_end', 'tags'];
+  var KEYS = ['id', 'date', 'module', 'items', 'correct', 'seconds', 'accuracy', 'median_seconds', 'level_start', 'level_end', 'lvl_win', 'tags'];
 
   function compact(records) {
     return records.map(function (r) {

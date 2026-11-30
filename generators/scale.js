@@ -252,6 +252,14 @@
   }
 
   var GEN = { convert_en: convertEn, convert_nl: convertNl, false_friend: falseFriend, per_unit: perUnit, period: period, unit_sense: unitSense, ratio: ratio };
+  /* What changes per level, in plain words (shown in the Levels view; checked against the code by tests). */
+  var LEVEL_NOTES = [
+    'Single-digit amounts between neighbouring scale steps (thousand to million), plus per month versus per year and per unit versus total.',
+    'One-decimal amounts and abbreviations ($4.5m). Adds Dutch scale words (miljard) and the ratio between two magnitudes (is it 10× or 1,000×?).',
+    'Jumps of two scale steps and mixed number shapes. Adds false friends (Dutch biljoen is a trillion, not a billion) and unit sense checks (does this number make sense?).',
+    'Small decimals (0.34) and three-digit amounts (≈ 450) to convert; the traps get less obvious.',
+    'Same kinds as level 4; only the time target tightens, so the speed of spotting the scale is what is trained.'
+  ];
   function kindsFor(level) {
     var k = ['convert_en', 'period', 'per_unit'];
     if (level >= 2) { k = k.concat(['convert_nl', 'ratio']); }
@@ -259,7 +267,7 @@
     return k;
   }
   return {
-    module: 'scale', title: 'Scale & Units', kinds: Object.keys(GEN), kindsFor: kindsFor,
+    module: 'scale', title: 'Scale & Units', kinds: Object.keys(GEN), kindsFor: kindsFor, levelNotes: LEVEL_NOTES,
     generate: C.makeGenerate('scale', GEN, kindsFor), mulberry32: C.mulberry32
   };
 });

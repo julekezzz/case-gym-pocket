@@ -300,6 +300,14 @@
     mult: mult, div: div, pct_of: pctOf, pct_change: pctChange, frac_to_pct: fracToPct, pct_to_frac: pctToFrac,
     reverse_pct: reversePct, weighted_avg: weightedAvg, rule72: rule72, growth: growth, cagr: cagr
   };
+  /* What changes per level, in plain words (shown in the Levels view; checked against the code by tests). */
+  var LEVEL_NOTES = [
+    'Round numbers: one digit times one digit with a few zeros (3,000 × 40), plus simple %, % change and fraction to %. You can lean on tidy zeros.',
+    'Two-digit numbers (45,000 × 6). Adds undoing a percentage to find the starting value, weighted averages and the rule of 72 (years for money to double).',
+    'Millions with decimals (4.8 million × 36), sometimes in euros. Adds growth over several years and CAGR (the steady yearly growth rate that links a start and an end value).',
+    'Euro amounts in millions or billions times awkward multipliers (0.15, 2.5, 1,200), written the way slides write them (€4.8bn). Fewer tidy shortcuts.',
+    'Three-digit numbers times fiddly rates (€4.37bn × 0.035). Same kinds as level 4; the cause of slower answers is that rounding smartly is now required.'
+  ];
   function kindsFor(level) {
     var k = ['mult', 'div', 'pct_of', 'pct_change', 'frac_to_pct'];
     if (level >= 2) { k = k.concat(['pct_to_frac', 'reverse_pct', 'weighted_avg', 'rule72']); }
@@ -307,7 +315,7 @@
     return k;
   }
   return {
-    module: 'arithmetic', title: 'Arithmetic Sprint', kinds: Object.keys(GEN), kindsFor: kindsFor,
+    module: 'arithmetic', title: 'Arithmetic Sprint', kinds: Object.keys(GEN), kindsFor: kindsFor, levelNotes: LEVEL_NOTES,
     generate: C.makeGenerate('arithmetic', GEN, kindsFor), mulberry32: C.mulberry32
   };
 });
