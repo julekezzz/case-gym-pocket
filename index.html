@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Case Gym Pocket</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <h1>Case Gym <span class="sub">Trainer</span></h1>
+  <span id="conn" class="badge" title="Where results are saved">checking…</span>
+</header>
+
+<main>
+  <!-- HOME -------------------------------------------------------------------------------- -->
+  <section id="view-home" class="view">
+    <p class="lead">Pick a module. Paper is allowed, as in the interview; there is no calculator here.</p>
+    <div id="modules" class="modules" role="list"></div>
+
+    <div class="settings">
+      <div class="setting">
+        <span class="label">Sprint</span>
+        <div class="seg" role="group" aria-label="Sprint length">
+          <button type="button" id="mode-items" class="seg-btn">N items</button>
+          <button type="button" id="mode-time" class="seg-btn">10 minutes</button>
+        </div>
+        <label class="n-items">N = <input id="n-items" type="number" min="3" max="60" step="1" value="20"></label>
+        <kbd>T</kbd>
+      </div>
+      <div class="setting">
+        <span class="label">Pressure mode</span>
+        <button type="button" id="pressure" class="toggle" aria-pressed="false">off</button>
+        <kbd>P</kbd>
+        <span class="hint">Timer counts down to the level target; at 2× the target the item is scored as a miss.</span>
+      </div>
+    </div>
+
+    <p class="keys">Keys: <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> start a module · <kbd>T</kbd> sprint length ·
+      <kbd>P</kbd> pressure · in a sprint: <kbd>Enter</kbd> submit/next, <kbd>Esc</kbd> end.</p>
+
+    <details class="panel" id="data-panel">
+      <summary>Results and backup</summary>
+      <p id="data-status" class="hint"></p>
+      <div class="row">
+        <button type="button" id="btn-code">Export sync code</button>
+        <button type="button" id="btn-export">Export JSON</button>
+        <label class="file-btn">Import JSON<input type="file" id="file-import" accept="application/json,.json"></label>
+        <button type="button" id="btn-flush" hidden>Send saved results to the server</button>
+      </div>
+      <textarea id="code-box" rows="4" readonly hidden aria-label="Sync code" style="width:100%"></textarea>
+      <p class="row"><button type="button" id="btn-copy" class="quiet" hidden>Copy code</button></p>
+      <p id="code-status" class="hint"></p>
+      <h3>Recent sprints</h3>
+      <ol id="recent" class="recent"></ol>
+    </details>
+
+    <p class="foot">Time targets are <strong>program heuristics</strong> (this program's own pacing goals, not official
+      figures): Arithmetic L3 ≤ 20 s, Case Math L3 ≤ 90 s per item. L3 = interview baseline; L4+ = distinctive.</p>
+  </section>
+
+  <!-- RUN --------------------------------------------------------------------------------- -->
+  <section id="view-run" class="view" hidden>
+    <div class="runbar">
+      <span id="run-module" class="pill"></span>
+      <span id="run-level" class="pill"></span>
+      <span id="run-progress" class="muted"></span>
+      <span class="spacer"></span>
+      <span id="run-clock" class="muted" title="Sprint time"></span>
+      <span id="timer" class="timer" aria-live="off">0.0 s</span>
+    </div>
+    <div id="target" class="muted small"></div>
+    <div id="toast" class="toast" role="status" hidden></div>
+
+    <article class="card">
+      <div class="meta"><span id="item-lang" class="lang" hidden>NL</span><span id="item-kind" class="muted small"></span></div>
+      <p id="prompt" class="prompt"></p>
+
+      <div id="setup" class="setup" hidden>
+        <p class="step">Step 1: pick the right setup <kbd>1</kbd>–<kbd>4</kbd></p>
+        <ol id="setup-options" class="options"></ol>
+      </div>
+
+      <form id="answer-form" class="answer" autocomplete="off">
+        <p class="step" id="step2" hidden>Step 2: the number</p>
+        <div class="row">
+          <input id="answer" type="text" inputmode="decimal" spellcheck="false" aria-label="Your answer">
+          <button type="submit" id="submit">Enter</button>
+        </div>
+        <p id="unit-hint" class="hint"></p>
+      </form>
+
+      <div id="feedback" class="feedback" hidden>
+        <p id="verdict" class="verdict"></p>
+        <p id="compare" class="compare"></p>
+        <ol id="solution" class="solution"></ol>
+        <p id="sowhat" class="sowhat"></p>
+        <div id="tagger" class="tagger" hidden>
+          <p class="step">What went wrong? (pick one, then <kbd>Enter</kbd>)</p>
+          <div id="tags" class="tags"></div>
+        </div>
+        <p class="hint">Press <kbd>Enter</kbd> for the next item.</p>
+      </div>
+    </article>
+    <p class="row end"><button type="button" id="btn-end" class="quiet">End sprint (Esc)</button></p>
+  </section>
+
+  <!-- SUMMARY ----------------------------------------------------------------------------- -->
+  <section id="view-summary" class="view" hidden>
+    <h2>Sprint summary</h2>
+    <div id="sum-stats" class="stats"></div>
+    <div id="sum-tags"></div>
+    <div id="sum-levels"></div>
+    <p id="sum-saved" class="hint"></p>
+    <h3>Items</h3>
+    <ol id="sum-items" class="items"></ol>
+    <p class="row"><button type="button" id="btn-again">Again (Enter)</button>
+      <button type="button" id="btn-home" class="quiet">Home (Esc)</button></p>
+  </section>
+</main>
+
+<script>window.CASE_GYM_POCKET = true;</script>
+<script src="generators/common.js"></script>
+<script src="generators/arithmetic.js"></script>
+<script src="generators/casemath.js"></script>
+<script src="generators/scale.js"></script>
+<script src="synccode.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

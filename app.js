@@ -1,0 +1,744 @@
+/* Case Gym trainer UI. Vanilla JS, no network except the local server's /api/*, no telemetry.
+ * Works under http://127.0.0.1 (server.py) and under file:// (results stay in localStorage, Export/Import JSON). */
+(function () {
+  'use strict';
+  var G = window.GymGen || {};
+  var C = G.common;
+
+  // ---- configuration ---------------------------------------------------------------------------
+  var MODULES = [
+    { key: 'arithmetic', letter: 'A', title: 'Arithmetic Sprint', blurb: 'Big-number × and ÷, %, growth, CAGR, weighted averages.', defaultN: 20 },
+    { key: 'casemath', letter: 'B', title: 'Case Math', blurb: 'Word problems: pick the setup, then the number.', defaultN: 8 },
+    { key: 'scale', letter: 'C', title: 'Scale & Units (incl. Dutch)', blurb: 'Million/billion, miljard/biljoen, per unit vs total, per month vs per year.', defaultN: 20 }
+  ];
+  /* Seconds per item, by level 1..5. Program heuristics: only the L3 values for A (20 s) and B (90 s) come from the
+   * spec; the rest are this program's own pacing steps around them. */
+  var TARGETS = { arithmetic: [30, 25, 20, 15, 12], casemath: [150, 120, 90, 75, 60], scale: [30, 25, 20, 15, 12] };
+  var WINDOW = 20, PROMOTE_ACC = 0.9, DEMOTE_ACC = 0.75, SPRINT_SECONDS = 600;
+  var TAGS = [
+    { tag: 'scale', key: 's', label: 'Scale (zeros, million/billion)' },
+    { tag: '% base', key: 'b', label: '% base (wrong denominator)' },
+    { tag: 'arithmetic slip', key: 'a', label: 'Arithmetic slip' },
+    { tag: 'setup', key: 'u', label: 'Setup (wrong formula)' },
+    { tag: 'misread', key: 'm', label: 'Misread the question' }
+  ];
+  var KEY_STATE = 'casegym.trainer.state.v1', KEY_HISTORY = 'casegym.trainer.history.v1',
+    KEY_PENDING = 'casegym.trainer.pending.v1', KEY_PREFS = 'casegym.trainer.prefs.v1', KEY_EXPORTED = 'casegym.trainer.exported.v1';
+  var POCKET = !!window.CASE_GYM_POCKET;
+
+  // ---- safe storage --------------------------------------------------------------------------
+  function load(key, fallback) {
+    try { var v = window.localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch (e) { return fallback; }
+  }
+  function save(key, value) {
+    try { window.localStorage.setItem(key, JSON.stringify(value)); return true; } catch (e) { return false; }
+  }
+
+  // ---- helpers -------------------------------------------------------------------------------
+  function $(id) { return document.getElementById(id); }
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) { e.className = cls; }
+    if (text !== undefined && text !== null) { e.textContent = text; }
+    return e;
+  }
+  function clear(node) { while (node.firstChild) { node.removeChild(node.firstChild); } }
+  function median(xs) {
+    if (!xs.length) { return 0; }
+    var s = xs.slice().sort(function (a, b) { return a - b; }), m = Math.floor(s.length / 2);
+    return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+  }
+  function fmtSecs(s) { return (Math.round(s * 10) / 10).toFixed(1) + ' s'; }
+  function fmtClock(s) {
+    s = Math.max(0, Math.ceil(s));
+    var m = Math.floor(s / 60), r = s % 60;
+    return m + ':' + (r < 10 ? '0' : '') + r;
+  }
+  function today() {
+    try {
+      var parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Amsterdam', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
+      var o = {};
+      parts.forEach(function (p) { o[p.type] = p.value; });
+      if (o.year && o.month && o.day) { return o.year + '-' + o.month + '-' + o.day; }
+    } catch (e) { /* fall through */ }
+    var d = new Date();
+    return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+  }
+  function moduleInfo(key) { for (var i = 0; i < MODULES.length; i++) { if (MODULES[i].key === key) { return MODULES[i]; } } return null; }
+  function target(mod, level) { return TARGETS[mod][level - 1]; }
+  function prettyKind(k) { return k.replace(/_/g, ' '); }
+
+  // ---- answer parsing ------------------------------------------------------------------------
+  var SCALE_WORDS = {
+    k: 1e3, thousand: 1e3, duizend: 1e3,
+    m: 1e6, mn: 1e6, mln: 1e6, mio: 1e6, million: 1e6, miljoen: 1e6,
+    b: 1e9, bn: 1e9, billion: 1e9, mld: 1e9, mrd: 1e9, miljard: 1e9,
+    t: 1e12, tn: 1e12, trillion: 1e12, biljoen: 1e12
+  };
+  var UNIT_SCALE = { thousand: 1e3, million: 1e6, billion: 1e9, trillion: 1e12, duizend: 1e3, miljoen: 1e6, miljard: 1e9, biljoen: 1e12 };
+
+  function parseDigits(s, lang) {
+    var hasComma = s.indexOf(',') >= 0, hasDot = s.indexOf('.') >= 0;
+    if (lang === 'nl') {
+      if (hasComma) { s = s.replace(/\./g, '').replace(',', '.'); }
+      else if (hasDot && /^\d{1,3}(\.\d{3})+$/.test(s)) { s = s.replace(/\./g, ''); }
+    } else {
+      if (hasComma && hasDot) { s = s.replace(/,/g, ''); }
+      else if (hasComma && /^\d{1,3}(,\d{3})+$/.test(s)) { s = s.replace(/,/g, ''); }
+      else if (hasComma) { s = s.replace(',', '.'); }
+    }
+    if (!/^\d*\.?\d+$|^\d+\.$/.test(s)) { return NaN; }
+    return parseFloat(s);
+  }
+  /* "€8.4m", "−12,5%", "3,5 miljard", "1,200", "40x" -> number in the item's unit, or NaN. */
+  function parseAnswer(raw, item) {
+    var s = String(raw || '').trim().toLowerCase().replace(/ /g, ' ');
+    if (!s) { return NaN; }
+    s = s.replace(/(\d)\s+(?=\d{3}(?!\d))/g, '$1');  // "1 200 000" -> "1200000"
+    var m = /^([-−–+]|minus\s+)?\s*[€$]?\s*(\d[\d.,]*)\s*(%|×|x(?![a-z]))?\s*([a-z]+)?/.exec(s);
+    if (!m) { return NaN; }
+    var v = parseDigits(m[2].replace(/\s/g, ''), item.lang);
+    if (!isFinite(v)) { return NaN; }
+    var word = m[4] || '';
+    var mult = Object.prototype.hasOwnProperty.call(SCALE_WORDS, word) ? SCALE_WORDS[word] : 1;
+    if (mult !== 1) {
+      var unitScale = UNIT_SCALE[item.unit];
+      v = unitScale ? v * mult / unitScale : v * mult;
+    }
+    if (m[1] && m[1] !== '+') { v = -v; }
+    return v;
+  }
+  function isCorrect(value, item) {
+    if (!isFinite(value) || value === 0) { return false; }
+    var rel = Math.abs(value - item.answer) / Math.abs(item.answer);
+    var sameMagnitude = Math.round(Math.log10(Math.abs(value / item.answer))) === 0;
+    return rel <= item.tolerance && sameMagnitude && (value > 0) === (item.answer > 0);
+  }
+  function suggestTag(value, item, setupChoice) {
+    if (setupChoice && !setupChoice.correct) { return setupChoice.error || 'setup'; }
+    if (!isFinite(value) || value === 0) { return 'misread'; }
+    var ratio = Math.abs(value / item.answer), k = Math.round(Math.log10(ratio));
+    if (k !== 0 && Math.abs(ratio / Math.pow(10, k) - 1) <= Math.max(0.05, item.tolerance * 2)) { return 'scale'; }
+    if (item.unit === '%' && item.tags && item.tags.indexOf('% base') >= 0) { return '% base'; }
+    return 'arithmetic slip';
+  }
+
+  // ---- persistent state ------------------------------------------------------------------------
+  var state = load(KEY_STATE, null) || {};
+  MODULES.forEach(function (m) {
+    var s = state[m.key];
+    if (!s || typeof s !== 'object') { s = state[m.key] = {}; }
+    if (!(s.level >= 1 && s.level <= 5)) { s.level = 1; }
+    if (!Array.isArray(s.window)) { s.window = []; }
+    if (!Array.isArray(s.queue)) { s.queue = []; }
+    if (typeof s.served !== 'number') { s.served = 0; }
+  });
+  var prefs = load(KEY_PREFS, null) || {};
+  if (prefs.mode !== 'time') { prefs.mode = 'items'; }
+  if (typeof prefs.pressure !== 'boolean') { prefs.pressure = false; }
+  if (!prefs.n || typeof prefs.n !== 'object') { prefs.n = {}; }
+  var lastModule = prefs.last || 'arithmetic';
+
+  function saveState() { save(KEY_STATE, state); }
+  function savePrefs() { save(KEY_PREFS, prefs); }
+
+  // ---- server / persistence of summaries -----------------------------------------------------------
+  var server = { up: false, checked: false };
+  function viaServer() { return !POCKET && /^https?:$/.test(window.location.protocol); }
+
+  function ping(cb) {
+    if (!viaServer() || !window.fetch) { server.checked = true; server.up = false; return cb(); }
+    fetch('/api/ping', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
+      server.up = !!(j && j.ok); server.checked = true; cb();
+    }).catch(function () { server.up = false; server.checked = true; cb(); });
+  }
+  function postRecord(rec) {
+    return fetch('/api/log', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind: 'gym-summary', record: rec })
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        if (!r.ok) { throw new Error((j && j.error) || ('HTTP ' + r.status)); }
+        return j;
+      });
+    });
+  }
+  function addHistory(rec) {
+    var h = load(KEY_HISTORY, []);
+    if (!Array.isArray(h)) { h = []; }
+    for (var i = 0; i < h.length; i++) { if (h[i].id === rec.id) { return; } }
+    h.push(rec);
+    if (h.length > 500) { h = h.slice(h.length - 500); }
+    save(KEY_HISTORY, h);
+  }
+  function addPending(rec) {
+    var p = load(KEY_PENDING, []);
+    if (!Array.isArray(p)) { p = []; }
+    if (!p.some(function (x) { return x.id === rec.id; })) { p.push(rec); }
+    save(KEY_PENDING, p);
+  }
+  function flushPending(done) {
+    var p = load(KEY_PENDING, []);
+    if (!server.up || !Array.isArray(p) || !p.length) { return done && done(0, 0); }
+    var sent = 0, failed = 0, left = [];
+    var chain = Promise.resolve();
+    p.forEach(function (rec) {
+      chain = chain.then(function () {
+        return postRecord(rec).then(function () { sent++; }).catch(function () { failed++; left.push(rec); });
+      });
+    });
+    chain.then(function () { save(KEY_PENDING, left); if (done) { done(sent, failed); } });
+  }
+  /* Store locally always; send to the server when it is there, else keep it pending for later. */
+  function persistSummary(rec, cb) {
+    addHistory(rec);
+    if (!server.up) { addPending(rec); return cb(POCKET ? 'Saved in this browser. Export a sync code (Results and backup) to bring it home.' : viaServer() ? 'Server not reachable: saved in this browser; it will be sent next time.' : 'Opened as a file: saved in this browser. Use Export JSON to back it up.'); }
+    postRecord(rec).then(function () { cb('Logged to gym_log.jsonl.'); })
+      .catch(function (e) { addPending(rec); cb('The server refused the record (' + e.message + '). Saved in this browser instead.'); });
+  }
+
+  // ---- views ---------------------------------------------------------------------------------
+  var view = 'home';
+  function show(name) {
+    view = name;
+    ['home', 'run', 'summary'].forEach(function (v) { $('view-' + v).hidden = v !== name; });
+  }
+
+  function renderConn() {
+    var b = $('conn');
+    if (!server.checked) { b.textContent = 'checking…'; b.className = 'badge'; return; }
+    if (server.up) { b.textContent = 'server: logging to data/'; b.className = 'badge ok'; }
+    else if (POCKET) { b.textContent = 'pocket gym: saved in this browser'; b.className = 'badge ok'; }
+    else if (viaServer()) { b.textContent = 'server offline: saving in browser'; b.className = 'badge warn'; }
+    else { b.textContent = 'file mode: saving in browser'; b.className = 'badge warn'; }
+    var p = load(KEY_PENDING, []), n = Array.isArray(p) ? p.length : 0;
+    $('btn-flush').hidden = !(server.up && n);
+    $('data-status').textContent = (n ? n + ' sprint result(s) not yet in data/gym_log.jsonl. ' : 'Nothing waiting to be sent. ') +
+      (server.up ? '' : POCKET ? 'Tap "Export sync code" and paste it at home with: ./gym import <code>.' : 'Export JSON to keep a backup; import it later with the server running to merge it (duplicates are skipped).');
+  }
+
+  function renderHome() {
+    var box = $('modules');
+    clear(box);
+    MODULES.forEach(function (m, i) {
+      var s = state[m.key];
+      var card = el('div', 'module' + (m.key === lastModule ? ' last' : ''));
+      card.setAttribute('role', 'listitem');
+      var head = el('div', 'module-head');
+      head.appendChild(el('kbd', null, String(i + 1)));
+      head.appendChild(el('strong', null, m.letter + '. ' + m.title));
+      card.appendChild(head);
+      card.appendChild(el('p', 'muted small', m.blurb));
+      var lv = el('div', 'levelrow');
+      var minus = el('button', 'quiet small-btn', '−');
+      minus.type = 'button'; minus.setAttribute('aria-label', 'Level down');
+      var plus = el('button', 'quiet small-btn', '+');
+      plus.type = 'button'; plus.setAttribute('aria-label', 'Level up');
+      var lab = el('span', null, 'Level ' + s.level + ' · target ' + target(m.key, s.level) + ' s/item');
+      minus.onclick = function () { setLevel(m.key, s.level - 1, true); renderHome(); };
+      plus.onclick = function () { setLevel(m.key, s.level + 1, true); renderHome(); };
+      lv.appendChild(minus); lv.appendChild(lab); lv.appendChild(plus);
+      card.appendChild(lv);
+      var win = s.window;
+      if (win.length) {
+        var acc = win.filter(function (x) { return x.ok; }).length / win.length;
+        card.appendChild(el('p', 'muted small', 'Last ' + win.length + ' at this level: ' + Math.round(acc * 100) + '% correct, median ' +
+          fmtSecs(median(win.map(function (x) { return x.s; }))) + (s.queue.length ? ' · ' + s.queue.length + ' item type(s) queued for re-serve' : '')));
+      }
+      var go = el('button', 'primary', 'Start');
+      go.type = 'button';
+      go.onclick = function () { startSprint(m.key); };
+      card.appendChild(go);
+      box.appendChild(card);
+    });
+    $('mode-items').classList.toggle('on', prefs.mode === 'items');
+    $('mode-time').classList.toggle('on', prefs.mode === 'time');
+    $('n-items').disabled = prefs.mode !== 'items';
+    $('n-items').value = prefs.n[lastModule] || moduleInfo(lastModule).defaultN;
+    var pb = $('pressure');
+    pb.textContent = prefs.pressure ? 'on' : 'off';
+    pb.setAttribute('aria-pressed', prefs.pressure ? 'true' : 'false');
+    pb.classList.toggle('on', prefs.pressure);
+    renderRecent();
+    renderConn();
+  }
+
+  function renderRecent() {
+    var ol = $('recent');
+    clear(ol);
+    var h = load(KEY_HISTORY, []);
+    if (!Array.isArray(h) || !h.length) { ol.appendChild(el('li', 'muted', 'No sprints yet.')); return; }
+    h.slice(-8).reverse().forEach(function (r) {
+      var mi = moduleInfo(r.module);
+      ol.appendChild(el('li', null, r.date + ' · ' + (mi ? mi.letter + '. ' + mi.title : r.module) + ' · ' + r.correct + '/' + r.items +
+        ' · median ' + fmtSecs(r.median_seconds || 0) + ' · L' + r.level_start + (r.level_end !== r.level_start ? '→' + r.level_end : '')));
+    });
+  }
+
+  function setLevel(mod, level, manual) {
+    level = Math.max(1, Math.min(5, level));
+    var s = state[mod];
+    if (level === s.level) { return; }
+    s.level = level;
+    s.window = [];
+    if (manual) { s.queue = []; }
+    saveState();
+  }
+
+  // ---- sprint ----------------------------------------------------------------------------------
+  var run = null;   // the active sprint
+  var tick = null;
+
+  function startSprint(mod) {
+    if (!G[mod] || !C) { alert('Generators did not load (../generators/*.js).'); return; }
+    lastModule = prefs.last = mod;
+    var n = parseInt($('n-items').value, 10);
+    if (!(n >= 3 && n <= 60)) { n = moduleInfo(mod).defaultN; }
+    prefs.n[mod] = n;
+    savePrefs();
+    run = {
+      mod: mod, gen: G[mod], rng: C.mulberry32(C.randomSeed()), mode: prefs.mode, n: n, pressure: prefs.pressure,
+      started: Date.now(), levelStart: state[mod].level, levelChanges: [], results: [], item: null, phase: null,
+      itemStart: 0, setupChoice: null, value: NaN, tag: null, timeUp: false, lastIds: {}
+    };
+    show('run');
+    $('run-module').textContent = moduleInfo(mod).letter + '. ' + moduleInfo(mod).title;
+    nextItem();
+    if (tick) { clearInterval(tick); }
+    tick = setInterval(onTick, 100);
+  }
+
+  function dueReserve(mod) {
+    var s = state[mod];
+    for (var i = 0; i < s.queue.length; i++) { if (s.queue[i].due <= s.served) { return s.queue[i]; } }
+    return null;
+  }
+
+  function nextItem() {
+    var s = state[run.mod], q = dueReserve(run.mod), item;
+    try {
+      item = run.gen.generate(s.level, run.rng, q ? { kind: q.kind } : null);
+    } catch (e) {
+      item = run.gen.generate(s.level, run.rng);
+      q = null;
+    }
+    run.item = item;
+    run.reserve = q;
+    run.setupChoice = null;
+    run.value = NaN;
+    run.tag = null;
+    run.overtime = false;
+    s.served += 1;
+    saveState();
+    $('run-level').textContent = 'Level ' + s.level;
+    $('item-kind').textContent = prettyKind(item.kind) + (q ? ' · re-serve (you missed this type earlier)' : '');
+    $('item-lang').hidden = item.lang !== 'nl';
+    $('prompt').textContent = item.prompt;
+    $('prompt').setAttribute('lang', item.lang);
+    $('feedback').hidden = true;
+    $('tagger').hidden = true;
+    var t = target(run.mod, s.level);
+    $('target').textContent = 'Target ' + t + ' s per item at L' + s.level + ' (program heuristic)' + (run.pressure ? ' · pressure mode: miss at ' + 2 * t + ' s' : '');
+    var form = $('answer-form'), input = $('answer');
+    input.value = '';
+    input.disabled = false;
+    input.placeholder = item.lang === 'nl' ? 'antwoord (komma = decimaal)' : 'answer';
+    $('unit-hint').textContent = [item.unit_hint, item.lang === 'nl' ? 'decimal comma: 3,5 miljard' : '', 'k / m / bn (or mln / mld) are fine']
+      .filter(function (x) { return x; }).join(' · ');
+    $('submit').disabled = false;
+    if (item.setup_options) {
+      run.phase = 'setup';
+      var ol = $('setup-options');
+      clear(ol);
+      item.setup_options.forEach(function (o, i) {
+        var li = el('li', 'option');
+        var b = el('button', 'option-btn');
+        b.type = 'button';
+        b.appendChild(el('kbd', null, String(i + 1)));
+        b.appendChild(document.createTextNode(' ' + o.text));
+        b.onclick = function () { chooseSetup(i); };
+        li.appendChild(b);
+        ol.appendChild(li);
+      });
+      $('setup').hidden = false;
+      $('step2').hidden = false;
+      form.hidden = true;
+    } else {
+      run.phase = 'answer';
+      $('setup').hidden = true;
+      $('step2').hidden = true;
+      form.hidden = false;
+      input.focus();
+    }
+    run.itemStart = Date.now();
+    renderProgress();
+    onTick();
+  }
+
+  function chooseSetup(i) {
+    if (!run || run.phase !== 'setup') { return; }
+    var opts = run.item.setup_options;
+    run.setupChoice = opts[i];
+    var buttons = $('setup-options').querySelectorAll('.option-btn');
+    for (var k = 0; k < buttons.length; k++) {
+      buttons[k].disabled = true;
+      if (opts[k].correct) { buttons[k].classList.add('right'); }
+      else if (k === i) { buttons[k].classList.add('wrong'); }
+    }
+    run.phase = 'answer';
+    $('answer-form').hidden = false;
+    $('answer').focus();
+  }
+
+  function submitAnswer(forcedMiss) {
+    if (!run || run.phase !== 'answer') {
+      if (forcedMiss && run && run.phase === 'setup') { run.setupChoice = null; } else { return; }
+    }
+    var raw = $('answer').value;
+    var value = forcedMiss ? NaN : parseAnswer(raw, run.item);
+    if (!forcedMiss && !isFinite(value)) {
+      $('unit-hint').textContent = 'Could not read that as a number. Examples: 450m, 1.2bn, 12.5%, 3,5 miljard.';
+      return;
+    }
+    var secs = (Date.now() - run.itemStart) / 1000;
+    var setupOk = run.item.setup_options ? !!(run.setupChoice && run.setupChoice.correct) : null;
+    var numOk = isCorrect(value, run.item);
+    var ok = numOk && setupOk !== false && !forcedMiss;
+    run.value = value;
+    run.phase = 'feedback';
+    $('answer').disabled = true;
+    $('submit').disabled = true;
+    var res = { id: run.item.id, kind: run.item.kind, level: state[run.mod].level, lang: run.item.lang, ok: ok, seconds: Math.round(secs * 10) / 10,
+      answer: run.item.answer, given: isFinite(value) ? value : null, tag: null, reserve: !!run.reserve };
+    if (setupOk !== null) { res.setup_ok = setupOk; }
+    if (forcedMiss) { res.timeout = true; }
+    run.results.push(res);
+    run.current = res;
+    showFeedback(res, raw, forcedMiss);
+    updateAdaptive(res);
+    renderProgress();
+  }
+
+  function showFeedback(res, raw, forcedMiss) {
+    var item = run.item;
+    $('feedback').hidden = false;
+    var v = $('verdict');
+    if (res.ok) { v.textContent = 'Correct · ' + fmtSecs(res.seconds); v.className = 'verdict good'; }
+    else if (forcedMiss) { v.textContent = 'Out of time (2× target) · counted as a miss'; v.className = 'verdict bad'; }
+    else if (res.setup_ok === false && isCorrect(run.value, item)) { v.textContent = 'Right number, wrong setup · counted as a miss'; v.className = 'verdict bad'; }
+    else { v.textContent = 'Not quite · ' + fmtSecs(res.seconds); v.className = 'verdict bad'; }
+    var tgt = target(run.mod, res.level);
+    if (res.ok && res.seconds > tgt) { v.textContent += ' (over the ' + tgt + ' s target)'; }
+    $('compare').textContent = (forcedMiss ? '' : 'You: ' + raw.trim() + ' · ') + 'Answer: ' + item.answer_text;
+    var sol = $('solution');
+    clear(sol);
+    (item.solution || []).forEach(function (line) { sol.appendChild(el('li', null, line)); });
+    $('sowhat').textContent = item.sowhat ? 'So what: ' + item.sowhat : '';
+    if (!res.ok) {
+      var suggested = suggestTag(run.value, item, run.setupChoice);
+      if (forcedMiss) { suggested = run.item.setup_options && !run.setupChoice ? 'setup' : 'arithmetic slip'; }
+      renderTags(suggested);
+      $('tagger').hidden = false;
+    }
+  }
+
+  function renderTags(selected) {
+    run.tag = selected;
+    if (run.current) { run.current.tag = selected; }
+    var box = $('tags');
+    clear(box);
+    TAGS.forEach(function (t) {
+      var b = el('button', 'tag' + (t.tag === selected ? ' on' : ''));
+      b.type = 'button';
+      b.appendChild(el('kbd', null, t.key.toUpperCase()));
+      b.appendChild(document.createTextNode(' ' + t.label));
+      b.onclick = function () { renderTags(t.tag); };
+      box.appendChild(b);
+    });
+  }
+
+  /* Promotion/demotion over the last WINDOW items at the current level, plus spaced re-serve of missed kinds. */
+  function updateAdaptive(res) {
+    var s = state[run.mod];
+    s.window.push({ ok: res.ok, s: res.seconds });
+    if (s.window.length > WINDOW) { s.window = s.window.slice(s.window.length - WINDOW); }
+    // spaced re-serve: missed kind comes back after 3 items, then 8; two clean re-serves retire it
+    var q = run.reserve;
+    if (q) {
+      var idx = s.queue.indexOf(q);
+      if (res.ok) {
+        q.step += 1;
+        if (q.step >= 2 && idx >= 0) { s.queue.splice(idx, 1); } else { q.due = s.served + 8; }
+      } else { q.step = 0; q.due = s.served + 3; }
+    } else if (!res.ok) {
+      var existing = null;
+      s.queue.forEach(function (x) { if (x.kind === res.kind) { existing = x; } });
+      if (existing) { existing.step = 0; existing.due = s.served + 3; }
+      else { s.queue.push({ kind: res.kind, step: 0, due: s.served + 3 }); }
+      if (s.queue.length > 30) { s.queue = s.queue.slice(s.queue.length - 30); }
+    }
+    if (s.window.length >= WINDOW) {
+      var acc = s.window.filter(function (x) { return x.ok; }).length / s.window.length;
+      var med = median(s.window.map(function (x) { return x.s; }));
+      var from = s.level;
+      if (acc >= PROMOTE_ACC && med <= target(run.mod, s.level) && s.level < 5) { setLevel(run.mod, s.level + 1); }
+      else if (acc < DEMOTE_ACC && s.level > 1) { setLevel(run.mod, s.level - 1); }
+      if (s.level !== from) {
+        run.levelChanges.push({ from: from, to: s.level, after: run.results.length, accuracy: Math.round(acc * 100) / 100, median_seconds: Math.round(med * 10) / 10 });
+        toast(s.level > from ? 'Promoted to level ' + s.level + ' (last 20: ' + Math.round(acc * 100) + '%, median ' + fmtSecs(med) + ').'
+          : 'Back to level ' + s.level + ' (last 20: ' + Math.round(acc * 100) + '% correct). Consolidate, then climb again.');
+      }
+    }
+    saveState();
+  }
+
+  function toast(msg) {
+    var t = $('toast');
+    t.textContent = msg;
+    t.hidden = false;
+    setTimeout(function () { t.hidden = true; }, 6000);
+  }
+
+  function renderProgress() {
+    if (!run) { return; }
+    var done = run.results.length;
+    $('run-progress').textContent = run.mode === 'items' ? 'Item ' + Math.min(done + (run.phase === 'feedback' ? 0 : 1), run.n) + ' / ' + run.n
+      : done + ' done';
+  }
+
+  function onTick() {
+    if (!run) { return; }
+    var now = Date.now(), level = run.item ? run.item.level : state[run.mod].level, tgt = target(run.mod, level);
+    if (run.mode === 'time') {
+      var left = SPRINT_SECONDS - (now - run.started) / 1000;
+      $('run-clock').textContent = left > 0 ? fmtClock(left) + ' left' : 'time up: finish this item';
+      if (left <= 0) { run.timeUp = true; }
+    } else { $('run-clock').textContent = fmtClock((now - run.started) / 1000); }
+    if (run.phase === 'feedback') { return; }
+    var secs = (now - run.itemStart) / 1000, t = $('timer');
+    if (run.pressure) {
+      var rem = tgt - secs;
+      t.textContent = rem >= 0 ? fmtSecs(rem) : '+' + fmtSecs(-rem);
+      t.className = 'timer pressure' + (rem < 0 ? ' over' : (rem < tgt * 0.25 ? ' near' : ''));
+      if (secs >= 2 * tgt) { submitAnswer(true); }
+    } else {
+      t.textContent = fmtSecs(secs);
+      t.className = 'timer' + (secs > tgt ? ' over' : '');
+    }
+  }
+
+  function advance() {
+    if (!run) { return; }
+    var finished = (run.mode === 'items' && run.results.length >= run.n) || (run.mode === 'time' && run.timeUp);
+    if (finished) { endSprint(); } else { nextItem(); }
+  }
+
+  function endSprint() {
+    if (!run) { return; }
+    if (tick) { clearInterval(tick); tick = null; }
+    var r = run;
+    run = null;
+    if (!r.results.length) { show('home'); renderHome(); return; }
+    var items = r.results.length, correct = r.results.filter(function (x) { return x.ok; }).length;
+    var secs = r.results.reduce(function (a, x) { return a + x.seconds; }, 0);
+    var tags = {};
+    r.results.forEach(function (x) { if (!x.ok && x.tag) { tags[x.tag] = (tags[x.tag] || 0) + 1; } });
+    var stamp = new Date();
+    var rec = {
+      id: 'gym-' + r.mod + '-' + stamp.getTime().toString(36) + '-' + C.uid(C.mulberry32(C.randomSeed())).slice(0, 4),
+      date: today(), module: r.mod, items: items, correct: correct, seconds: Math.round(secs * 10) / 10,
+      accuracy: Math.round(correct / items * 1000) / 1000,
+      median_seconds: Math.round(median(r.results.map(function (x) { return x.seconds; })) * 10) / 10,
+      level_start: r.levelStart, level_end: state[r.mod].level, level_changes: r.levelChanges, tags: tags,
+      pressure: r.pressure, sprint: r.mode === 'time' ? '10min' : r.n + ' items', source: viaServer() ? 'trainer' : 'trainer-file',
+      results: r.results.map(function (x) {
+        var o = { id: x.id, kind: x.kind, level: x.level, ok: x.ok, s: x.seconds };
+        if (x.tag) { o.tag = x.tag; }
+        if (x.setup_ok === false) { o.setup_ok = false; }
+        if (x.timeout) { o.timeout = true; }
+        if (x.reserve) { o.reserve = true; }
+        return o;
+      })
+    };
+    renderSummary(rec, r);
+    show('summary');
+    $('sum-saved').textContent = 'Saving…';
+    persistSummary(rec, function (msg) { $('sum-saved').textContent = msg; renderConn(); });
+  }
+
+  function stat(label, value) {
+    var d = el('div', 'stat');
+    d.appendChild(el('div', 'stat-value', value));
+    d.appendChild(el('div', 'stat-label', label));
+    return d;
+  }
+
+  function renderSummary(rec, r) {
+    var st = $('sum-stats');
+    clear(st);
+    var tgt = target(r.mod, rec.level_end);
+    st.appendChild(stat('accuracy', Math.round(rec.accuracy * 100) + '% (' + rec.correct + '/' + rec.items + ')'));
+    st.appendChild(stat('median time', fmtSecs(rec.median_seconds)));
+    st.appendChild(stat('target at L' + rec.level_end, tgt + ' s'));
+    st.appendChild(stat('level', rec.level_start === rec.level_end ? 'L' + rec.level_start : 'L' + rec.level_start + ' → L' + rec.level_end));
+    var tg = $('sum-tags');
+    clear(tg);
+    var keys = Object.keys(rec.tags).sort(function (a, b) { return rec.tags[b] - rec.tags[a]; });
+    tg.appendChild(el('h3', null, 'Error tags'));
+    if (!keys.length) { tg.appendChild(el('p', 'muted', rec.correct === rec.items ? 'No misses.' : 'Misses were not tagged.')); }
+    else {
+      var ul = el('ul', 'taglist');
+      keys.forEach(function (k) { ul.appendChild(el('li', null, k + ': ' + rec.tags[k])); });
+      tg.appendChild(ul);
+      tg.appendChild(el('p', 'hint', 'Most frequent: "' + keys[0] + '". Those item types come back in the next sprints until you get them right twice.'));
+    }
+    var lv = $('sum-levels');
+    clear(lv);
+    lv.appendChild(el('h3', null, 'Level changes'));
+    if (!rec.level_changes.length) {
+      var s = state[r.mod], n = s.window.length;
+      lv.appendChild(el('p', 'muted', 'None. ' + (n < WINDOW ? (WINDOW - n) + ' more item(s) at this level before the next promotion check.'
+        : 'Promotion needs ≥ 90% of the last 20 correct and a median ≤ ' + tgt + ' s; below 75% drops a level.')));
+    } else {
+      rec.level_changes.forEach(function (c) {
+        lv.appendChild(el('p', null, 'L' + c.from + ' → L' + c.to + ' after item ' + c.after + ' (last 20: ' + Math.round(c.accuracy * 100) + '%, median ' + fmtSecs(c.median_seconds) + ')'));
+      });
+    }
+    var ol = $('sum-items');
+    clear(ol);
+    r.results.forEach(function (x) {
+      ol.appendChild(el('li', x.ok ? 'good' : 'bad', (x.ok ? '✓ ' : '✗ ') + prettyKind(x.kind) + ' · L' + x.level + ' · ' + fmtSecs(x.seconds) +
+        (x.tag ? ' · ' + x.tag : '') + (x.timeout ? ' · out of time' : '')));
+    });
+  }
+
+  // ---- export / import -------------------------------------------------------------------------
+  function exportJson() {
+    var h = load(KEY_HISTORY, []);
+    var data = { app: 'case-gym-trainer', format: 1, kind: 'gym-summary', exported: new Date().toISOString(), records: Array.isArray(h) ? h : [] };
+    var blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'case-gym-trainer-' + today() + '.json';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  }
+  function exportCode() {
+    var h = load(KEY_HISTORY, []), done = load(KEY_EXPORTED, []);
+    if (!Array.isArray(h)) { h = []; }
+    if (!Array.isArray(done)) { done = []; }
+    var fresh = h.filter(function (r) { return done.indexOf(r.id) < 0; });
+    var box = $('code-box'), st = $('code-status');
+    if (!fresh.length) { box.hidden = true; st.textContent = 'Nothing new since the last export.'; return; }
+    if (!window.GymSync) { st.textContent = 'sync code module missing; use Export JSON.'; return; }
+    GymSync.encode(fresh).then(function (code) {
+      box.value = code; box.hidden = false; $('btn-copy').hidden = false;
+      save(KEY_EXPORTED, done.concat(fresh.map(function (r) { return r.id; })).slice(-2000));
+      st.textContent = fresh.length + ' sprint(s) in this code. Copy it, then at home run: ./gym import <code>  (importing twice is safe).';
+    }).catch(function (e) { st.textContent = String(e.message || e); });
+  }
+  function copyCode() {
+    var box = $('code-box');
+    box.select();
+    try { document.execCommand('copy'); } catch (e) { /* the text is selected; the user can copy by hand */ }
+    if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(box.value).catch(function () {}); }
+    $('code-status').textContent = 'Copied. Paste it at home: ./gym import <code>';
+  }
+  function validRecord(r) {
+    return r && typeof r === 'object' && typeof r.id === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.date) && typeof r.module === 'string' &&
+      Number.isInteger(r.items) && Number.isInteger(r.correct) && r.correct <= r.items && typeof r.seconds === 'number' && isFinite(r.seconds);
+  }
+  function importJson(file) {
+    var reader = new FileReader();
+    reader.onload = function () {
+      var data;
+      try { data = JSON.parse(reader.result); } catch (e) { $('data-status').textContent = 'Import failed: not valid JSON.'; return; }
+      var recs = Array.isArray(data) ? data : (data && data.records);
+      if (!Array.isArray(recs)) { $('data-status').textContent = 'Import failed: no "records" list in that file.'; return; }
+      var good = recs.filter(validRecord);
+      var known = {};
+      (load(KEY_HISTORY, []) || []).forEach(function (x) { known[x.id] = true; });
+      var fresh = good.filter(function (x) { return !known[x.id]; });
+      good.forEach(addHistory);
+      good.forEach(addPending);
+      var msg = 'Imported ' + good.length + ' record(s) (' + fresh.length + ' new to this browser)' + (recs.length - good.length ? ', skipped ' + (recs.length - good.length) + ' invalid' : '') + '.';
+      if (server.up) {
+        flushPending(function (sent, failed) {
+          renderHome();
+          $('data-status').textContent = msg + ' Sent to the server: ' + sent + (failed ? ', failed: ' + failed : '') + ' (the server skips ids it already has).';
+        });
+      } else { renderHome(); $('data-status').textContent = msg; }
+    };
+    reader.readAsText(file);
+  }
+
+  // ---- keyboard --------------------------------------------------------------------------------
+  document.addEventListener('keydown', function (e) {
+    if (e.ctrlKey || e.metaKey || e.altKey) { return; }
+    var k = e.key, inInput = e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA');
+    if (view === 'home') {
+      if (inInput) { return; }
+      if (k >= '1' && k <= '3') { e.preventDefault(); startSprint(MODULES[Number(k) - 1].key); }
+      else if (k === 'p' || k === 'P') { prefs.pressure = !prefs.pressure; savePrefs(); renderHome(); }
+      else if (k === 't' || k === 'T') { prefs.mode = prefs.mode === 'items' ? 'time' : 'items'; savePrefs(); renderHome(); }
+      return;
+    }
+    if (view === 'summary') {
+      if (k === 'Enter') { e.preventDefault(); startSprint(lastModule); }
+      else if (k === 'Escape') { e.preventDefault(); show('home'); renderHome(); }
+      return;
+    }
+    if (view !== 'run' || !run) { return; }
+    if (k === 'Escape') { e.preventDefault(); endSprint(); return; }
+    if (run.phase === 'setup' && k >= '1' && k <= '4') { e.preventDefault(); chooseSetup(Number(k) - 1); return; }
+    if (run.phase === 'feedback') {
+      if (k === 'Enter') { e.preventDefault(); advance(); return; }
+      if (run.results.length && !run.current.ok) {
+        for (var i = 0; i < TAGS.length; i++) {
+          if (k.toLowerCase() === TAGS[i].key) { e.preventDefault(); renderTags(TAGS[i].tag); return; }
+        }
+      }
+    }
+  });
+
+  // ---- wiring ----------------------------------------------------------------------------------
+  $('answer-form').addEventListener('submit', function (e) { e.preventDefault(); submitAnswer(false); });
+  $('btn-end').onclick = function () { endSprint(); };
+  $('btn-again').onclick = function () { startSprint(lastModule); };
+  $('btn-home').onclick = function () { show('home'); renderHome(); };
+  $('mode-items').onclick = function () { prefs.mode = 'items'; savePrefs(); renderHome(); };
+  $('mode-time').onclick = function () { prefs.mode = 'time'; savePrefs(); renderHome(); };
+  $('n-items').addEventListener('change', function () {
+    var n = parseInt($('n-items').value, 10);
+    if (n >= 3 && n <= 60) { prefs.n[lastModule] = n; savePrefs(); }
+  });
+  $('pressure').onclick = function () { prefs.pressure = !prefs.pressure; savePrefs(); renderHome(); };
+  $('btn-export').onclick = exportJson;
+  $('btn-code').onclick = exportCode;
+  $('btn-copy').onclick = copyCode;
+  $('file-import').addEventListener('change', function (e) {
+    var f = e.target.files && e.target.files[0];
+    if (f) { importJson(f); }
+    e.target.value = '';
+  });
+  $('btn-flush').onclick = function () {
+    flushPending(function (sent, failed) {
+      renderConn();
+      $('data-status').textContent = 'Sent ' + sent + ' result(s)' + (failed ? ', ' + failed + ' failed (kept in this browser)' : '') + '.';
+    });
+  };
+
+  if (!C || !G.arithmetic || !G.casemath || !G.scale) {
+    document.querySelector('main').insertBefore(el('p', 'verdict bad', 'The generators did not load. Keep trainer/static and trainer/generators side by side.'), document.querySelector('main').firstChild);
+  }
+  show('home');
+  renderHome();
+  ping(function () {
+    if (server.up) { flushPending(function () { renderConn(); }); }
+    renderConn();
+  });
+
+  // exposed for quick checks in the console (no globals otherwise)
+  window.GymApp = { parseAnswer: parseAnswer, isCorrect: isCorrect, suggestTag: suggestTag };
+})();
