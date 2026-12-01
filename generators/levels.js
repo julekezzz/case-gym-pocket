@@ -10,7 +10,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
   return {
-    TARGETS: { arithmetic: [30, 25, 20, 15, 12], casemath: [150, 120, 90, 75, 60], scale: [30, 25, 20, 15, 12] },
+    TARGETS: { arithmetic: [30, 25, 20, 15, 12], casemath: [150, 120, 90, 75, 60], scale: [30, 25, 20, 15, 12], exhibit: [75, 60, 50, 40, 30], anchors: [20, 18, 15, 12, 10], cards: [15, 15, 15, 15, 15] },
     WINDOW: 20,          // items at the current level that the promotion check looks at
     PROMOTE_ACC: 0.9,    // up one level: at least this share of the window correct ...
     DEMOTE_ACC: 0.75,    // down one level: below this share correct

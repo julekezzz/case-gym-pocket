@@ -247,6 +247,9 @@
       calib: calibLabel(level)
     };
     if (body.split) { item.split = body.split; }
+    if (body.exhibit) { item.exhibit = body.exhibit; }
+    if (body.choice_only) { item.choice_only = true; }
+    if (body.self_graded) { item.self_graded = true; }
     item.answer_text = body.answer_text || show(item.answer, item.unit, lang);
     /* Unit rule: every item says "unit given: X" (the question names the unit, so it is printed as a fixed suffix and
      * never typed) or "unit required" (the magnitude is the point: type k / m / bn or the full number). Only a plain

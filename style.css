@@ -230,3 +230,40 @@ pre, .compare, .prompt, .solution li { overflow-wrap: anywhere; }
   .pause:not([hidden]) { position: absolute; inset: 0; z-index: 10; background: var(--bg); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
   .pause-title { font-size: 2rem; font-weight: 700; margin: 0; }
 }
+
+/* ---- exhibit (module D) ---- */
+.exhibit { margin: 6px 0 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); flex: none; max-height: 34dvh; overflow-y: auto; }
+.ex-title { margin: 0 0 2px; font-weight: 700; font-size: .95rem; line-height: 1.25; }
+.ex-unit, .ex-src { margin: 0; }
+.ex-svg { width: 100%; height: auto; display: block; max-height: 22dvh; }
+.ex-bar.s0 { fill: var(--accent); }
+.ex-bar.s1 { fill: var(--warn); }
+.ex-bar.s2 { fill: var(--muted); }
+.ex-bar.pos { fill: var(--good); }
+.ex-bar.neg { fill: var(--bad); }
+.ex-line { stroke-width: 2; }
+.ex-line.s0 { stroke: var(--accent); }
+.ex-line.s1 { stroke: var(--warn); }
+.ex-dot.s0 { fill: var(--accent); }
+.ex-dot.s1 { fill: var(--warn); }
+.ex-val { font-size: 11px; fill: currentColor; }
+.ex-val.in { fill: var(--accent-text); font-weight: 700; }
+.ex-cat { font-size: 10.5px; fill: currentColor; opacity: .85; }
+.ex-cat.sm { font-size: 9px; }
+.ex-table { border-collapse: collapse; width: 100%; font-size: .95rem; margin: 4px 0; }
+.ex-table th, .ex-table td { border-bottom: 1px solid var(--line); padding: 4px 6px; text-align: right; }
+.ex-table th:first-child { text-align: left; }
+.phase-feedback .exhibit { max-height: 20dvh; }
+.has-exhibit .prompt { font-size: 1.02rem; font-weight: 600; line-height: 1.25; margin: 2px 0 0; max-height: 17dvh; }
+.has-exhibit .exhibit { max-height: 24dvh; margin: 4px 0; padding: 4px 8px; }
+.has-exhibit .ex-svg { max-height: 16dvh; }
+.has-exhibit .ex-title { font-size: .85rem; }
+.has-exhibit .ex-unit, .has-exhibit .ex-src { font-size: .72rem; }
+.has-exhibit.phase-feedback .exhibit { max-height: 18dvh; }
+
+/* ---- flashcards (module G) ---- */
+.cardbox { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; gap: 8px; overflow-y: auto; }
+.card-back { font-size: 1.2rem; line-height: 1.4; padding: 10px 12px; border: 1px solid var(--accent); border-radius: var(--radius); margin: 0; overflow-wrap: anywhere; }
+.card-grade { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.cardbox .big { min-height: 64px; font-size: 1.3rem; width: 100%; }
+#card-src { overflow-wrap: anywhere; margin: 0; }

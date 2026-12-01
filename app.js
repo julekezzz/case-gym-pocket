@@ -9,7 +9,10 @@
   var MODULES = [
     { key: 'arithmetic', letter: 'A', title: 'Arithmetic Sprint', blurb: 'Big-number × and ÷, %, growth, CAGR, weighted averages.', defaultN: 20 },
     { key: 'casemath', letter: 'B', title: 'Case Math', blurb: 'Word problems: pick the setup, then the number.', defaultN: 8 },
-    { key: 'scale', letter: 'C', title: 'Scale & Units (incl. Dutch)', blurb: 'Million/billion, miljard/biljoen, per unit vs total, per month vs per year.', defaultN: 20 }
+    { key: 'scale', letter: 'C', title: 'Scale & Units (incl. Dutch)', blurb: 'Million/billion, miljard/biljoen, per unit vs total, per month vs per year.', defaultN: 20 },
+    { key: 'exhibit', letter: 'D', title: 'Exhibit Sprint', blurb: 'Read a chart or table: a value, a share or growth, then the key insight.', defaultN: 8 },
+    { key: 'anchors', letter: 'E', title: 'Anchors & Benchmarks', blurb: 'Recall Dutch and EU numbers, and the typical margin of an industry.', defaultN: 15 },
+    { key: 'cards', letter: 'G', title: 'Flashcards (self-graded)', blurb: 'Anchors, benchmarks, formulas. You grade yourself; not counted toward levels.', defaultN: 15, selfGraded: true }
   ];
   /* Pacing and promotion constants live in generators/levels.js (one source, also read by tools/progression.py). */
   var L = window.GymLevels;
@@ -24,6 +27,8 @@
     { tag: 'typo', key: 'y', label: 'Typo / submitted too early' },
     { tag: 'time pressure', key: 'p', label: 'Time pressure (rushed)' },
     { tag: 'too hard', key: 'h', label: "Too hard / didn't know how" },
+    { tag: 'anchor', key: 'n', label: 'Anchor (did not know the number)' },
+    { tag: 'insight', key: 'i', label: 'Insight (true detail, not the key message)' },
     { tag: 'misclick', key: 'c', label: 'Misclick (tapped wrong option)' }
   ];
   var AUTO_MS = 700;
@@ -254,6 +259,7 @@
     var c = P.gym.constants;
     box.appendChild(el('p', 'muted small', P.note));
     MODULES.forEach(function (m) {
+      if (m.selfGraded) { return; }
       var info = P.gym.modules[m.key], s = state[m.key], win = s.window;
       var card = el('section', 'module lvlcard');
       card.appendChild(el('strong', null, m.letter + '. ' + info.title));
@@ -303,7 +309,7 @@
       minus.onclick = function () { setLevel(m.key, s.level - 1, true); renderHome(); };
       plus.onclick = function () { setLevel(m.key, s.level + 1, true); renderHome(); };
       lv.appendChild(minus); lv.appendChild(lab); lv.appendChild(plus);
-      card.appendChild(lv);
+      if (!m.selfGraded) { card.appendChild(lv); }
       var win = s.window;
       if (win.length) {
         var acc = win.filter(function (x) { return x.ok; }).length / win.length;
@@ -383,6 +389,117 @@
     return null;
   }
 
+
+  // ---- exhibit rendering (module D): inline SVG or a table, drawn from item.exhibit ------------------
+  var SVGNS = 'http://www.w3.org/2000/svg';
+  function sv(name, attrs, text) {
+    var n = document.createElementNS(SVGNS, name), k;
+    for (k in attrs) { if (Object.prototype.hasOwnProperty.call(attrs, k)) { n.setAttribute(k, attrs[k]); } }
+    if (text !== undefined) { n.textContent = text; }
+    return n;
+  }
+  function fmtV(v) { return C.num(v, 'en', 2); }
+  function renderExhibit(ex) {
+    var box = $('exhibit');
+    clear(box);
+    if (!ex) { box.hidden = true; return; }
+    box.hidden = false;
+    box.appendChild(el('p', 'ex-title', ex.title));
+    box.appendChild(el('p', 'ex-unit muted small', 'Unit: ' + ex.unit));
+    if (ex.kind === 'table') {
+      var tbl = el('table', 'ex-table'), hr = el('tr'), i, j;
+      hr.appendChild(el('th', null, ''));
+      if (ex.series.length > 1) { ex.series.forEach(function (s) { hr.appendChild(el('th', null, s.name)); }); }
+      else { hr.appendChild(el('th', null, ex.unit)); }
+      tbl.appendChild(hr);
+      for (i = 0; i < ex.cats.length; i++) {
+        var tr = el('tr');
+        tr.appendChild(el('th', null, ex.cats[i]));
+        for (j = 0; j < ex.series.length; j++) { tr.appendChild(el('td', null, fmtV(ex.series[j].values[i]))); }
+        tbl.appendChild(tr);
+      }
+      box.appendChild(tbl);
+    } else {
+      box.appendChild(drawChart(ex));
+    }
+    box.appendChild(el('p', 'ex-src muted small', 'Source: ' + ex.source));
+  }
+  function drawChart(ex) {
+    var W = 320, H = 190, padL = 8, padR = 8, padT = 14, padB = 34, svg = sv('svg', { viewBox: '0 0 ' + W + ' ' + H, class: 'ex-svg', role: 'img', 'aria-label': ex.title }), n = ex.cats.length, i, j;
+    var vals = [], hi = 0, lo = 0;
+    ex.series.forEach(function (s) { s.values.forEach(function (v) { vals.push(v); }); });
+    var plotH = H - padT - padB, plotW = W - padL - padR;
+    function yOf(v, max, min) { return padT + plotH * (1 - (v - min) / ((max - min) || 1)); }
+    var slot = plotW / n, bw = Math.min(46, slot * 0.62);
+    if (ex.kind === 'bar') {
+      hi = Math.max.apply(null, vals);
+      for (i = 0; i < n; i++) {
+        var v = ex.series[0].values[i], y = yOf(v, hi, 0), x = padL + slot * i + (slot - bw) / 2;
+        svg.appendChild(sv('rect', { x: x, y: y, width: bw, height: padT + plotH - y, class: 'ex-bar s0' }));
+        svg.appendChild(sv('text', { x: x + bw / 2, y: y - 3, class: 'ex-val', 'text-anchor': 'middle' }, fmtV(v)));
+        svg.appendChild(sv('text', { x: x + bw / 2, y: H - 18, class: 'ex-cat', 'text-anchor': 'middle' }, ex.cats[i]));
+      }
+    } else if (ex.kind === 'stacked') {
+      var tot = [];
+      for (i = 0; i < n; i++) { var t = 0; ex.series.forEach(function (s) { t += s.values[i]; }); tot.push(t); }
+      hi = Math.max.apply(null, tot);
+      for (i = 0; i < n; i++) {
+        var acc = 0, x2 = padL + slot * i + (slot - bw) / 2;
+        for (j = 0; j < ex.series.length; j++) {
+          var v2 = ex.series[j].values[i], y1 = yOf(acc + v2, hi, 0), y0 = yOf(acc, hi, 0);
+          svg.appendChild(sv('rect', { x: x2, y: y1, width: bw, height: y0 - y1, class: 'ex-bar s' + j }));
+          if (y0 - y1 > 12) { svg.appendChild(sv('text', { x: x2 + bw / 2, y: (y0 + y1) / 2 + 4, class: 'ex-val in', 'text-anchor': 'middle' }, fmtV(v2))); }
+          acc += v2;
+        }
+        svg.appendChild(sv('text', { x: x2 + bw / 2, y: H - 18, class: 'ex-cat', 'text-anchor': 'middle' }, ex.cats[i]));
+      }
+      var lx = padL;
+      ex.series.forEach(function (s, k) {
+        svg.appendChild(sv('rect', { x: lx, y: H - 10, width: 8, height: 8, class: 'ex-bar s' + k }));
+        svg.appendChild(sv('text', { x: lx + 11, y: H - 2, class: 'ex-cat' }, s.name));
+        lx += 14 + s.name.length * 5.6;
+      });
+    } else if (ex.kind === 'line') {
+      hi = Math.max.apply(null, vals); lo = Math.min.apply(null, vals);
+      var span = hi - lo; hi += span * 0.1; lo = Math.max(0, lo - span * 0.1);
+      var step = n > 1 ? plotW / (n - 1) : 0;
+      ex.series.forEach(function (s, k) {
+        var d = '';
+        for (i = 0; i < n; i++) { d += (i ? 'L' : 'M') + (padL + 14 + (plotW - 28) / (n - 1) * i).toFixed(1) + ' ' + yOf(s.values[i], hi, lo).toFixed(1) + ' '; }
+        svg.appendChild(sv('path', { d: d, class: 'ex-line s' + k, fill: 'none' }));
+        for (i = 0; i < n; i++) {
+          var px = padL + 14 + (plotW - 28) / (n - 1) * i, py = yOf(s.values[i], hi, lo);
+          svg.appendChild(sv('circle', { cx: px, cy: py, r: 3, class: 'ex-dot s' + k }));
+          svg.appendChild(sv('text', { x: px, y: py + (k === 0 ? -7 : 14), class: 'ex-val', 'text-anchor': 'middle' }, fmtV(s.values[i])));
+        }
+      });
+      for (i = 0; i < n; i++) { svg.appendChild(sv('text', { x: padL + 14 + (plotW - 28) / (n - 1) * i, y: H - 18, class: 'ex-cat', 'text-anchor': 'middle' }, ex.cats[i])); }
+      var lx2 = padL;
+      ex.series.forEach(function (s, k) {
+        svg.appendChild(sv('rect', { x: lx2, y: H - 10, width: 8, height: 8, class: 'ex-bar s' + k }));
+        svg.appendChild(sv('text', { x: lx2 + 11, y: H - 2, class: 'ex-cat' }, s.name));
+        lx2 += 14 + s.name.length * 5.6;
+      });
+    } else {   // waterfall: first and last are totals, the rest are signed steps
+      var vs = ex.series[0].values, run2 = 0, levels = [], mx = 0;
+      for (i = 0; i < n; i++) {
+        if (i === 0 || i === n - 1) { levels.push([0, vs[i]]); run2 = vs[i]; }
+        else { var a = run2, b = run2 + vs[i]; levels.push([Math.min(a, b), Math.max(a, b)]); run2 = b; }
+        mx = Math.max(mx, levels[i][1]);
+      }
+      for (i = 0; i < n; i++) {
+        var xw = padL + slot * i + (slot - Math.min(bw, 36)) / 2, ww = Math.min(bw, 36), yt = yOf(levels[i][1], mx, 0), yb = yOf(levels[i][0], mx, 0);
+        var cls = (i === 0 || i === n - 1) ? 's0' : (vs[i] >= 0 ? 'pos' : 'neg');
+        svg.appendChild(sv('rect', { x: xw, y: yt, width: ww, height: Math.max(1, yb - yt), class: 'ex-bar ' + cls }));
+        svg.appendChild(sv('text', { x: xw + ww / 2, y: yt - 3, class: 'ex-val', 'text-anchor': 'middle' }, ((i > 0 && i < n - 1 && vs[i] > 0) ? '+' : '') + fmtV(vs[i])));
+        var words = ex.cats[i].split(' '), line1 = words.slice(0, Math.ceil(words.length / 2)).join(' '), line2 = words.slice(Math.ceil(words.length / 2)).join(' ');
+        svg.appendChild(sv('text', { x: xw + ww / 2, y: H - 22, class: 'ex-cat sm', 'text-anchor': 'middle' }, line1));
+        if (line2) { svg.appendChild(sv('text', { x: xw + ww / 2, y: H - 12, class: 'ex-cat sm', 'text-anchor': 'middle' }, line2)); }
+      }
+    }
+    return svg;
+  }
+
   function nextItem() {
     var s = state[run.mod], q = dueReserve(run.mod), item;
     try {
@@ -394,6 +511,7 @@
     run.item = item;
     run.reserve = q;
     run.setupChoice = null;
+    run.rawOverride = null;
     run.value = NaN;
     run.tag = null;
     run.overtime = false;
@@ -407,6 +525,8 @@
     $('prompt').textContent = item.prompt;
     $('prompt').setAttribute('lang', item.lang);
     $('prompt').classList.toggle('long', item.prompt.length > 150);
+    renderExhibit(item.exhibit || null);
+    $('view-run').classList.toggle('has-exhibit', !!item.exhibit);
     if (run.autoTimer) { clearTimeout(run.autoTimer); run.autoTimer = null; }
     run.paused = 0;
     $('pause').hidden = true;
@@ -427,7 +547,14 @@
     suffix.hidden = !label;
     suffix.textContent = label;
     $('submit').disabled = false;
-    if (item.setup_options) {
+    $('cardbox').hidden = true;
+    if (item.self_graded) {
+      run.phase = 'card';
+      $('setup').hidden = true; $('step2').hidden = true; form.hidden = true;
+      $('card-back').hidden = true; $('card-grade').hidden = true; $('btn-reveal').hidden = false;
+      $('card-back').textContent = item.answer_text;
+      $('cardbox').hidden = false;
+    } else if (item.setup_options) {
       run.phase = 'setup';
       var ol = $('setup-options');
       clear(ol);
@@ -455,6 +582,7 @@
     run.itemStart = Date.now();
     renderProgress();
     onTick();
+    if (item.self_graded) { $('btn-reveal').focus(); }
   }
 
   function chooseSetup(i) {
@@ -468,6 +596,12 @@
       else if (k === i) { buttons[k].classList.add('wrong'); }
     }
     run.phase = 'answer';
+    if (run.item.choice_only) {   // choose-only item: the tap is the whole answer
+      run.rawOverride = opts[i].text;
+      $('answer').value = String(run.item.answer);
+      submitAnswer();
+      return;
+    }
     $('answer-form').hidden = false;
     if (isTouch()) { $('setup').hidden = true; } else { $('answer').focus(); }
   }
@@ -478,8 +612,8 @@
       if (forcedMiss && run && run.phase === 'setup') { run.setupChoice = null; } else { return; }
     }
     if (run.item.split && !forcedMiss && !splitRes) { splitNext(); return; }
-    var raw = splitRes ? splitRes.raw : $('answer').value;
-    var value = forcedMiss ? NaN : (splitRes ? splitRes.v.z : parseAnswer(raw, run.item));
+    var raw = splitRes ? splitRes.raw : (run.item.choice_only && run.rawOverride ? run.rawOverride : $('answer').value);
+    var value = forcedMiss ? NaN : (splitRes ? splitRes.v.z : (run.item.choice_only ? run.item.answer : parseAnswer(raw, run.item)));
     if (splitRes) { run.splitGrade = splitRes.g; }
     if (!forcedMiss && !isFinite(value)) {
       $('unit-hint').textContent = 'Could not read that as a number. Examples: 450m, 1.2bn, 12.5%, 3,5 miljard.';
@@ -530,11 +664,12 @@
     } else {
       ex = C.explainMiss(run.value, item, raw);
       var lead;
-      if (setupWrong && isCorrect(run.value, item)) { lead = 'Right number, wrong setup'; }
+      if (item.choice_only) { lead = 'Not the key insight'; }
+      else if (setupWrong && isCorrect(run.value, item)) { lead = 'Right number, wrong setup'; }
       else if (setupWrong) { lead = 'Wrong setup'; }
       else if (item.setup_options) { lead = 'Setup right, number off'; }
       else { lead = 'Not quite'; }
-      v.textContent = lead + (setupWrong && isCorrect(run.value, item) ? '' : ' · ' + ex.text) + ' · ' + fmtSecs(res.seconds) + ' · counted as a miss';
+      v.textContent = lead + (item.choice_only || (setupWrong && isCorrect(run.value, item)) ? '' : ' · ' + ex.text) + ' · ' + fmtSecs(res.seconds) + ' · counted as a miss';
       v.className = 'verdict bad';
     }
     if (res.ok && run.splitGrade && !run.splitGrade.easy) { v.textContent += " · Works, but there's an easier split"; }
@@ -606,6 +741,7 @@
 
   /* Promotion/demotion over the last WINDOW items at the current level, plus spaced re-serve of missed kinds. */
   function updateAdaptive(res) {
+    if (moduleInfo(run.mod).selfGraded) { return; }
     var s = state[run.mod];
     s.window.push({ ok: res.ok, s: res.seconds });
     if (s.window.length > WINDOW) { s.window = s.window.slice(s.window.length - WINDOW); }
@@ -677,12 +813,35 @@
       var rem = tgt - secs;
       t.textContent = rem >= 0 ? fmtSecs(rem) : '+' + fmtSecs(-rem);
       t.className = 'timer pressure' + (rem < 0 ? ' over' : (rem < tgt * 0.25 ? ' near' : ''));
-      if (secs >= 2 * tgt) { submitAnswer(true); }
+      if (secs >= 2 * tgt && run.phase !== 'card') { submitAnswer(true); }
     } else {
       t.textContent = fmtSecs(secs);
       t.className = 'timer' + (secs > tgt ? ' over' : '');
     }
   }
+
+  function revealCard() {
+    if (!run || run.phase !== 'card' || run.paused) { return; }
+    run.cardSecs = (Date.now() - run.itemStart) / 1000;
+    $('card-back').hidden = false; $('card-grade').hidden = false; $('btn-reveal').hidden = true;
+    var src = run.item.solution && run.item.solution[0];
+    $('card-src').textContent = src || '';
+    $('btn-got').focus();
+  }
+  function gradeCard(ok) {
+    if (!run || run.phase !== 'card' || $('card-grade').hidden) { return; }
+    var item = run.item, secs = Math.round((run.cardSecs || (Date.now() - run.itemStart) / 1000) * 10) / 10;
+    run.phase = 'feedback';
+    var res = { id: item.id, kind: item.kind, level: 1, lang: item.lang, ok: !!ok, seconds: secs, answer: item.answer, given: null, tag: ok ? null : 'anchor', tags: ok ? [] : ['anchor'],
+      reserve: false, auto: false, unit_mode: item.unit_mode, self_graded: true, head_correct: false };
+    run.results.push(res); run.current = res;
+    $('cardbox').hidden = true;
+    renderProgress();
+    advance();
+  }
+  $('btn-reveal').onclick = revealCard;
+  $('btn-got').onclick = function () { gradeCard(true); };
+  $('btn-missed').onclick = function () { gradeCard(false); };
 
   function advance() {
     if (!run) { return; }
@@ -712,7 +871,7 @@
       median_seconds: Math.round(median(r.results.map(function (x) { return x.seconds; })) * 10) / 10,
       level_start: r.levelStart, level_end: state[r.mod].level, level_changes: r.levelChanges, tags: tags, head_correct: headRight,
       lvl_win: winSummary(state[r.mod].window),
-      pressure: r.pressure, sprint: r.mode === 'time' ? '10min' : r.n + ' items', source: viaServer() ? 'trainer' : 'trainer-file',
+      self_graded: !!moduleInfo(r.mod).selfGraded, pressure: r.pressure, sprint: r.mode === 'time' ? '10min' : r.n + ' items', source: viaServer() ? 'trainer' : 'trainer-file',
       results: r.results.map(function (x) {
         var o = { id: x.id, kind: x.kind, level: x.level, ok: x.ok, s: x.seconds };
         if (x.tags && x.tags.length) { o.tags = x.tags; o.tag = x.tags[0]; } else if (x.tag) { o.tag = x.tag; }
@@ -726,6 +885,7 @@
         if (x.reserve) { o.reserve = true; }
         if (x.unit_mode) { o.unit_mode = x.unit_mode; }
         o.auto = !!x.auto;
+        if (x.self_graded) { o.self_graded = true; }
         return o;
       })
     };
@@ -767,7 +927,8 @@
     }
     var lv = $('sum-levels');
     clear(lv);
-    lv.appendChild(el('h3', null, 'Level changes'));
+    if (moduleInfo(r.mod).selfGraded) { lv.appendChild(el('p', 'muted', 'Self-graded: this sprint is not counted toward levels or gates.')); }
+    else { lv.appendChild(el('h3', null, 'Level changes'));
     if (!rec.level_changes.length) {
       var s = state[r.mod], n = s.window.length;
       lv.appendChild(el('p', 'muted', n < WINDOW ? (WINDOW - n) + ' more item' + (WINDOW - n === 1 ? '' : 's') + ' before the promotion check (needs ≥ ' + Math.round(PROMOTE_ACC * 100) + '% of the last ' + WINDOW + ' and a median ≤ ' + tgt + ' s).'
@@ -776,7 +937,7 @@
       rec.level_changes.forEach(function (c) {
         lv.appendChild(el('p', null, 'L' + c.from + ' → L' + c.to + ' after item ' + c.after + ' (last 20: ' + Math.round(c.accuracy * 100) + '%, median ' + fmtSecs(c.median_seconds) + ')'));
       });
-    }
+    } }
     var ol = $('sum-items');
     clear(ol);
     r.results.forEach(function (x) {
@@ -977,7 +1138,7 @@
     var k = e.key, inInput = e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA');
     if (view === 'home') {
       if (inInput) { return; }
-      if (k >= '1' && k <= '3') { e.preventDefault(); startSprint(MODULES[Number(k) - 1].key); }
+      if (k >= '1' && k <= String(MODULES.length)) { e.preventDefault(); startSprint(MODULES[Number(k) - 1].key); }
       else if (k === 'p' || k === 'P') { prefs.pressure = !prefs.pressure; savePrefs(); renderHome(); }
       else if (k === 't' || k === 'T') { prefs.mode = prefs.mode === 'items' ? 'time' : 'items'; savePrefs(); renderHome(); }
       return;
@@ -996,6 +1157,11 @@
       if (k === '+' || k === '-') { e.preventDefault(); run.split.op = k; renderSplit(); return; }
       if (/^\d$/.test(k)) { e.preventDefault(); splitKey(k); return; }
       if (k === 'Tab') { e.preventDefault(); var o = splitOrder(run.item.split), j = o.indexOf(run.split.active); run.split.active = o[(j + 1) % o.length]; renderSplit(); return; }
+    }
+    if (run.phase === 'card') {
+      if (k === 'Enter' || k === ' ') { e.preventDefault(); if ($('card-grade').hidden) { revealCard(); } else { gradeCard(true); } return; }
+      if (!$('card-grade').hidden && (k === 'g' || k === 'G')) { e.preventDefault(); gradeCard(true); return; }
+      if (!$('card-grade').hidden && (k === 'x' || k === 'X')) { e.preventDefault(); gradeCard(false); return; }
     }
     if (run.phase === 'setup' && k >= '1' && k <= '4') { e.preventDefault(); chooseSetup(Number(k) - 1); return; }
     if (run.phase === 'feedback') {
@@ -1050,7 +1216,7 @@
     });
   };
 
-  if (!C || !G.arithmetic || !G.casemath || !G.scale) {
+  if (!C || !G.arithmetic || !G.casemath || !G.scale || !G.exhibit || !G.anchors || !G.cards) {
     document.querySelector('main').insertBefore(el('p', 'verdict bad', 'The generators did not load. Keep trainer/static and trainer/generators side by side.'), document.querySelector('main').firstChild);
   }
   show('home');

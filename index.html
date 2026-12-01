@@ -56,7 +56,7 @@
       </div>
     </div>
 
-    <p class="keys keyhint">Keys: <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> start a module · <kbd>T</kbd> sprint length ·
+    <p class="keys keyhint">Keys: <kbd>1</kbd>–<kbd>5</kbd> start a module · <kbd>T</kbd> sprint length ·
       <kbd>P</kbd> pressure · in a sprint: <kbd>Enter</kbd> submit/next, <kbd>Esc</kbd> end.</p>
 
     <details class="panel" id="data-panel">
@@ -103,6 +103,17 @@
     <article class="card">
       <div class="meta"><span id="item-lang" class="lang" hidden>NL</span><span id="item-kind" class="muted small"></span></div>
       <p id="prompt" class="prompt"></p>
+      <div id="exhibit" class="exhibit" hidden></div>
+
+      <div id="cardbox" class="cardbox" hidden>
+        <p id="card-back" class="card-back" hidden></p>
+        <p id="card-src" class="muted small"></p>
+        <button type="button" id="btn-reveal" class="big">Show answer</button>
+        <div id="card-grade" class="card-grade" hidden>
+          <button type="button" id="btn-missed" class="big bad-btn">Missed it</button>
+          <button type="button" id="btn-got" class="big good-btn">Got it</button>
+        </div>
+      </div>
 
       <div id="setup" class="setup" hidden>
         <p class="step">Step 1: pick the right setup <kbd>1</kbd>–<kbd>4</kbd></p>
@@ -182,6 +193,10 @@
 <script src="generators/arithmetic.js"></script>
 <script src="generators/casemath.js"></script>
 <script src="generators/scale.js"></script>
+<script src="generators/exhibit.js"></script>
+<script src="generators/facts_data.js"></script>
+<script src="generators/anchors.js"></script>
+<script src="generators/cards.js"></script>
 <script src="synccode.js"></script>
 <script src="progression.js"></script>
 <script src="app.js"></script>
