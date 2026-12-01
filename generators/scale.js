@@ -46,9 +46,9 @@
     return {
       params: { value: value, from: from, to: to }, prompt: shown + ' = how many ' + to + '?', answer: ans, unit: to,
       unit_hint: 'number of ' + to + 's', tags: TAGS,
-      solution: ['1 ' + from + ' = ' + en(EN_S[from] / EN_S[to], 6) + ' ' + to + ' (' + (k > 0 ? k + ' zeros more' : -k + ' zeros fewer') + ').',
-        en(m) + ' × ' + en(EN_S[from] / EN_S[to], 6) + ' = ' + en(ans, 6) + ' ' + to + '.'],
-      sowhat: 'Thousand → million → billion → trillion: each step is ×1,000 (three zeros). Convert everything to one scale before you add or compare.'
+      solution: [en(m) + ' ' + from + ' = ' + en(m) + ' × 10^' + Math.round(Math.log10(EN_S[from])) + ', and 1 ' + to + ' = 10^' + Math.round(Math.log10(EN_S[to])) + '.',
+        'Divide: ' + en(m) + ' × 10^' + Math.round(Math.log10(EN_S[from])) + ' ÷ 10^' + Math.round(Math.log10(EN_S[to])) + ' = ' + en(m) + ' × 10^' + k + ' = ' + en(ans, 6) + ' ' + to + '.'],
+      sowhat: en(m) + ' ' + from + ' is ' + en(ans, 6) + ' ' + to + ': the digits stay, only the zeros move (' + Math.abs(k) + ' places). Put everything on one scale before you add or compare.'
     };
   }
 
@@ -64,8 +64,9 @@
     return {
       lang: 'nl', params: { value: value, from: from, to: to, nl_text: { value: shown } },
       prompt: 'Hoeveel ' + to + ' is ' + shown + '?', answer: ans, unit: to, unit_hint: 'aantal ' + to + ' (komma als decimaalteken)', tags: TAGS,
-      solution: ['1 ' + from + ' = ' + nl(NL_S[from] / NL_S[to], 6) + ' ' + to + '.', nl(m) + ' × ' + nl(NL_S[from] / NL_S[to], 6) + ' = ' + nl(ans, 6) + ' ' + to + '.'],
-      sowhat: 'Duizend → miljoen → miljard → biljoen: elke stap is ×1.000. Een "miljard" is een Engelse "billion", een "biljoen" een Engelse "trillion".'
+      solution: [nl(m) + ' ' + from + ' = ' + nl(m) + ' × 10^' + Math.round(Math.log10(NL_S[from])) + ' en 1 ' + to + ' = 10^' + Math.round(Math.log10(NL_S[to])) + '.',
+        'Delen: ' + nl(m) + ' × 10^' + Math.round(Math.log10(NL_S[from])) + ' ÷ 10^' + Math.round(Math.log10(NL_S[to])) + ' = ' + nl(m) + ' × 10^' + (Math.round(Math.log10(NL_S[from])) - Math.round(Math.log10(NL_S[to]))) + ' = ' + nl(ans, 6) + ' ' + to + '.'],
+      sowhat: nl(m) + ' ' + from + ' is ' + nl(ans, 6) + ' ' + to + ': de cijfers blijven, alleen de nullen schuiven. Een "miljard" is een Engelse "billion", een "biljoen" een "trillion".'
     };
   }
 
@@ -155,34 +156,102 @@
     };
   }
 
-  // ---- 5. periods (monthly <-> annual) -------------------------------------------------------
+  // ---- 5. periods (monthly <-> annual), unit conversions inside one calculation -----------------------------------
+  function times(n, x, f) {   // mental method for x × n as text, e.g. 12: ×10 + ×2
+    var parts = { 12: [10, 2], 4: [2, 2], 3: [2, 1], 52: [50, 2] }[n];
+    if (!parts) { return f(x) + ' × ' + n + ' = ' + f(clean(x * n)); }
+    return f(x) + ' × ' + n + ' = ' + f(x) + ' × ' + parts[0] + ' + ' + f(x) + ' × ' + parts[1] + ' = ' + f(clean(x * parts[0])) + ' + ' + f(clean(x * parts[1])) + ' = ' + f(clean(x * n));
+  }
   function period(rng, L) {
     var lang = langFor(rng, L), pairs;
     if (L === 1) { pairs = [['month', 'year'], ['year', 'month']]; }
-    else if (L === 2) { pairs = [['month', 'year'], ['year', 'month'], ['week', 'year'], ['quarter', 'year'], ['year', 'quarter']]; }
-    else if (L === 3) { pairs = [['week', 'year'], ['day', 'year'], ['year', 'week'], ['quarter', 'month'], ['month', 'year']]; }
-    else { pairs = [['week', 'month'], ['day', 'month'], ['year', 'day'], ['month', 'week'], ['quarter', 'week'], ['day', 'year']]; }
-    var pr = pick(rng, pairs), from = pr[0], to = pr[1];
-    var val;
-    if (PER_YEAR[from] < PER_YEAR[to]) { val = clean(PER_YEAR[to] / PER_YEAR[from] * ri(rng, 2, 99) * pow10(ri(rng, 1, L >= 4 ? 5 : 4))); }
-    else { val = clean(ri(rng, 11, 99) * pow10(ri(rng, 1, L >= 4 ? 4 : 3))); }
-    if (C.sigSplit(val)[0] > 99999) { val = C.roundSig(val, 3); }
+    else if (L === 2) { pairs = [['month', 'year'], ['year', 'month'], ['quarter', 'year'], ['year', 'quarter'], ['quarter', 'month']]; }
+    else if (L === 3) { pairs = [['month', 'year'], ['quarter', 'year'], ['year', 'quarter'], ['quarter', 'month'], ['month', 'quarter']]; }
+    else { pairs = [['week', 'year'], ['year', 'week'], ['month', 'year'], ['quarter', 'year'], ['week', 'year']]; }
+    var pr = pick(rng, pairs), from = pr[0], to = pr[1], val;
+    var f = PER_YEAR[from] / PER_YEAR[to], up = f < 1;           // up: from a short period to a long one is NOT this; f<1 means dividing
+    if (PER_YEAR[from] < PER_YEAR[to]) { val = clean(PER_YEAR[to] / PER_YEAR[from] * ri(rng, 2, 9) * pow10(ri(rng, 1, 4)) * (L >= 3 ? 1 : 1)); }
+    else { val = clean(ri(rng, L <= 2 ? 2 : 11, L <= 2 ? 9 : 99) * pow10(ri(rng, 1, L >= 4 ? 4 : 3))); }
     var ans = clean(val * PER_YEAR[from] / PER_YEAR[to]), sv = money(val, lang, 'word'), prompt, sol, params = { value: val, from: from, to: to };
-    var f = PER_YEAR[from] / PER_YEAR[to];
+    var fm = function (x) { return '€' + N(x, lang); };
+    var fr = (function () { var a = PER_YEAR[from], b = PER_YEAR[to]; return a > b ? [a / b, 'mul'] : [b / a, 'div']; })();
+    if (fr[1] === 'mul') { sol = [lang === 'nl' ? 'Een ' + PERIOD_NL[to] + ' heeft ' + N(fr[0], lang) + ' keer zoveel ' + PERIOD_NL[from] + '-periodes als... ' : '1 ' + to + ' = ' + N(fr[0], lang) + ' ' + from + 's, so multiply.', times(fr[0], val, fm) + '.']; }
+    else { sol = ['1 ' + from + ' = ' + N(fr[0], lang) + ' ' + to + 's, so divide by ' + N(fr[0], lang) + '.', fm(val) + ' ÷ ' + N(fr[0], lang) + ' = ' + fm(ans) + '.']; }
     if (lang === 'nl') {
-      prompt = 'Een webwinkel heeft ' + sv + ' omzet per ' + PERIOD_NL[from] + '. Hoeveel is dat per ' + PERIOD_NL[to] + '? (Reken met 52 weken, 365 dagen en 12 maanden per jaar.)';
+      prompt = 'Een webwinkel heeft ' + sv + ' omzet per ' + PERIOD_NL[from] + '. Hoeveel is dat per ' + PERIOD_NL[to] + '?';
       params.nl_text = { value: sv };
-      sol = ['Per jaar: ' + PER_YEAR[from] + ' ' + (PER_YEAR[from] > 1 ? PLURAL_NL[from] : PERIOD_NL[from]) + '; per ' + PERIOD_NL[to] + ': ÷ ' + PER_YEAR[to] + '.','Factor = ' + PER_YEAR[from] + ' ÷ ' + PER_YEAR[to] + ' = ' + nl(f, 4) + '; ' + sv + ' × ' + nl(f, 4) + ' = € ' + nl(ans, 2) + '.'];
+      sol = [fr[1] === 'mul' ? 'Een ' + PERIOD_NL[from] + ' is 1/' + N(fr[0], lang) + ' ' + PERIOD_NL[to] + ', dus vermenigvuldig met ' + N(fr[0], lang) + '.' : 'Een ' + PERIOD_NL[to] + ' is 1/' + N(fr[0], lang) + ' ' + PERIOD_NL[from] + ', dus deel door ' + N(fr[0], lang) + '.',
+        fm(val) + (fr[1] === 'mul' ? ' × ' : ' ÷ ') + N(fr[0], lang) + ' = ' + fm(ans) + '.'];
     } else {
-      prompt = 'An online shop takes ' + sv + ' of revenue per ' + from + '. How much is that per ' + to + '? (Use 52 weeks, 365 days and 12 months a year.)';
-      sol = ['Per year there are ' + PER_YEAR[from] + ' ' + from + (PER_YEAR[from] > 1 ? 's' : '') + ' and ' + PER_YEAR[to] + ' ' + to + (PER_YEAR[to] > 1 ? 's' : '') + '.', 'Factor = ' + PER_YEAR[from] + ' ÷ ' + PER_YEAR[to] + ' = ' + en(f, 4) + '; ' + sv + ' × ' + en(f, 4) + ' = €' + en(ans, 2) + '.'];
+      prompt = 'An online shop takes ' + sv + ' of revenue per ' + from + '. How much is that per ' + to + '?';
     }
     return {
       lang: lang, params: params, prompt: prompt, answer: ans, unit: '€', unit_hint: lang === 'nl' ? 'in € per ' + PERIOD_NL[to] : 'in € per ' + to,
       tags: TAGS, solution: sol,
-      sowhat: lang === 'nl' ? 'Zet alle bedragen in dezelfde periode voordat je ze vergelijkt: een maandbedrag naast een jaarbedrag is een klassieke ×12-fout.'
-        : 'Put every figure on the same time basis before comparing: a monthly number next to an annual one is the classic ×12 error.'
+      sowhat: lang === 'nl' ? 'Een omzet van ' + sv + ' per ' + PERIOD_NL[from] + ' is ' + fm(ans) + ' per ' + PERIOD_NL[to] + ': zet bedragen op dezelfde periode voordat je ze naast elkaar legt.'
+        : sv + ' per ' + from + ' is ' + fm(ans) + ' per ' + to + ': put both figures on the same time basis before you compare them, or you are off by ×' + N(fr[0], lang) + '.'
     };
+  }
+
+  // ---- 5b. "Split it" with /12 (L1-3: fields; L4-5: semi-awkward, plain answer field) ------------------------------
+  function split12(rng, L) {
+    var sp = C.makeSplit(rng, 12, { semi: L >= 4, eMin: 0, eMax: 1 });
+    if (!sp) { return null; }
+    var unit = sp.dividend < 10 ? pick(rng, ['m', 'bn']) : 'm', mult = unit === 'bn' ? 1e9 : 1e6, D = sp.dividend, z = clean(D / 12);
+    var fm = function (x) { return '€' + en(x) + unit; };
+    var lines = [
+      'Split ' + fm(D) + ' into parts that divide by 12: ' + fm(D) + ' = ' + fm(sp.a) + ' ' + (sp.op === '-' ? '−' : '+') + ' ' + fm(sp.b) + '.',
+      fm(sp.a) + ' ÷ 12 = ' + fm(clean(sp.a / 12)) + ' and ' + fm(sp.b) + ' ÷ 12 = ' + fm(clean(sp.b / 12)) + '.',
+      fm(clean(sp.a / 12)) + ' ' + (sp.op === '-' ? '−' : '+') + ' ' + fm(clean(sp.b / 12)) + ' = ' + fm(z) + ' per month.'
+    ];
+    var item = {
+      params: { dividend: D, mult: mult }, prompt: (L <= 3 ? 'Split it: ' : '') + 'Annual costs are ' + fm(D) + '. How much is that per month?', answer: clean(z * mult), unit: '€', unit_hint: L <= 3 ? 'fill the fields' : 'type e.g. 1.11m',
+      tolerance: 0.005, tags: TAGS, unit_mode: 'given', answer_text: fm(z), solution: lines,
+      sowhat: fm(D) + ' a year is ' + fm(z) + ' a month: a monthly figure is the one a manager can compare with a budget.'
+    };
+    if (L <= 3) {
+      item.split = { dividend: D, divisor: 12, D: D, d: 12, op: sp.op, a: sp.a, b: sp.b, z: sp.z, easy: sp.easy, unit_text: '€' + unit, shift: null, lang: 'en' };
+      item.unit_hint = 'fill the fields';
+      item.solution = lines.concat(['Another easy split: ' + C.splitEasyText(item.split)[0] + ' ' + unit + '.']);
+    }
+    return item;
+  }
+
+  // ---- 5c. conversions inside one calculation: packs, litres/gallons, month/year/multi-year, person/household --------
+  function convertCalc(rng, L) {
+    var v = pick(rng, ['packs', 'gallons', 'multi_year', 'household']), params, prompt, ans, sol, unit = '', hint, so, val, k;
+    var semi = L >= 4;
+    if (v === 'packs') {
+      val = clean(ri(rng, semi ? 11 : 2, semi ? 99 : 9) * pick(rng, [1e6, 1e7])); k = pick(rng, semi ? [24, 25, 20, 40] : [10, 5, 20, 6]);
+      ans = clean(val / k); unit = 'packs';
+      prompt = 'A brand sells ' + C.scaled(val, 'en', 'word') + ' units a year, packed ' + k + ' to a pack. How many packs is that?';
+      sol = ['Packs = units ÷ units per pack = ' + en(val) + ' units ÷ ' + k + ' units per pack.', k === 10 ? 'Dividing by 10 drops a zero: ' + en(ans) + ' packs.' : en(val) + ' ÷ ' + k + ' = ' + en(ans) + ' packs.'];
+      so = val >= 1e6 ? C.scaled(val, 'en', 'word') + ' units become ' + C.scaled(ans, 'en', 'word') + ' packs: the same product, counted in a different unit, so say which one you mean.' : 'The unit changed, not the volume.';
+      hint = 'number of packs';
+    } else if (v === 'gallons') {
+      val = clean(ri(rng, semi ? 11 : 2, semi ? 99 : 9) * pick(rng, [1e5, 1e6])); k = 4;
+      ans = clean(val / k); unit = 'gallons';
+      prompt = 'A depot ships ' + C.scaled(val, 'en', 'word') + ' litres a month. How many gallons is that? (Use 1 gallon = 4 litres.)';
+      sol = ['Gallons = litres ÷ litres per gallon = ' + en(val) + ' litres ÷ 4 litres per gallon.', 'Halve twice: ' + en(clean(val / 2)) + ' → ' + en(ans) + ' gallons.'];
+      so = 'A US source quoting ' + C.scaled(ans, 'en', 'word') + ' gallons describes the same flow as ' + C.scaled(val, 'en', 'word') + ' litres: convert before you compare it with a European figure.';
+      hint = 'number of gallons';
+    } else if (v === 'multi_year') {
+      val = clean(pick(rng, semi ? [1.5, 2.5, 3.5, 4.5, 1.2, 2.4] : [1, 2, 3, 4, 5, 6]) * 1e6); k = pick(rng, semi ? [36, 60, 18, 48] : [24, 36, 60, 18]);
+      ans = clean(val * k); unit = '€';
+      var yrs = clean(k / 12);
+      prompt = 'A contract pays ' + C.money(val, 'en', 'abbr', 1e3) + ' a month for ' + (k % 12 === 0 ? yrs + ' years' : k + ' months') + '. Total payment?';
+      sol = ['Months = ' + yrs + ' years × 12 = ' + k + ' months.', '€' + en(clean(val / 1e6)) + 'm × ' + k + ' = €' + en(clean(ans / 1e6)) + 'm.'];
+      so = 'At ' + C.money(val, 'en', 'abbr', 1e3) + ' a month for ' + k + ' months, the contract is worth ' + C.money(ans, 'en', 'abbr', 1e3) + ' in total, the figure to compare with its up-front cost.';
+      hint = 'in € (e.g. 72m)';
+    } else {
+      var people = pick(rng, [2, 2.5, 4, 5]); val = pick(rng, semi ? [120, 150, 240, 250, 360] : [100, 200, 300, 400, 500]); k = people;
+      ans = clean(val * people); unit = '€';
+      prompt = 'A household has ' + people + ' people on average and spends €' + en(val) + ' per person per year on streaming. Spend per household per year?';
+      sol = ['Per household = per person × people per household = €' + en(val) + ' × ' + people + '.', '€' + en(val) + ' × ' + people + ' = €' + en(ans) + ' per household.'];
+      so = people + ' people at €' + en(val) + ' each is €' + en(ans) + ' per household: multiply that by the number of households, not of people, to get the market.';
+      hint = 'in € per household per year';
+    }
+    return { params: { variant: v, value: val, k: k }, prompt: prompt, answer: ans, unit: unit, unit_hint: hint, tags: TAGS, solution: sol, sowhat: so };
   }
 
   // ---- 6. unit sense (energy prices, kWh/MWh, cents) -----------------------------------------
@@ -251,19 +320,20 @@
     };
   }
 
-  var GEN = { convert_en: convertEn, convert_nl: convertNl, false_friend: falseFriend, per_unit: perUnit, period: period, unit_sense: unitSense, ratio: ratio };
+  var GEN = { convert_en: convertEn, convert_nl: convertNl, false_friend: falseFriend, per_unit: perUnit, period: period, split12: split12, convert_calc: convertCalc, unit_sense: unitSense, ratio: ratio };
   /* What changes per level, in plain words (shown in the Levels view; checked against the code by tests). */
   var LEVEL_NOTES = [
-    'Single-digit amounts between neighbouring scale steps (thousand to million), plus per month versus per year and per unit versus total.',
-    'One-decimal amounts and abbreviations ($4.5m). Adds Dutch scale words (miljard) and the ratio between two magnitudes (is it 10× or 1,000×?).',
-    'Jumps of two scale steps and mixed number shapes. Adds false friends (Dutch biljoen is a trillion, not a billion) and unit sense checks (does this number make sense?).',
-    'Small decimals (0.34) and three-digit amounts (≈ 450) to convert; the traps get less obvious.',
-    'Same kinds as level 4; only the time target tightens, so the speed of spotting the scale is what is trained.'
+    'Interview level: clean numbers, exact answers. Single-digit amounts between neighbouring scale steps (thousand to million), per month versus per year, per unit versus total, and ÷12 split into two easy parts.',
+    'Interview level: one-decimal amounts, Dutch scale words (miljard), the ratio between two magnitudes, quarters, and unit conversions inside one calculation (units to packs, litres to gallons, per person to per household).',
+    'Interview level: jumps of two scale steps, false friends (Dutch biljoen is a trillion), unit sense checks, and multi-year conversions. Still clean, exact answers.',
+    'Beyond typical interview level (deliberate overtraining, never blocks a gate): semi-awkward numbers you can still solve in three mental steps, week-to-year conversions, ÷12 with a plain answer field.',
+    'Beyond typical interview level (deliberate overtraining, never blocks a gate): same kinds as level 4 under a tighter time target; speed of spotting the scale is what is trained.'
   ];
   function kindsFor(level) {
-    var k = ['convert_en', 'period', 'per_unit'];
+    var k = ['convert_en', 'period', 'per_unit', 'convert_calc'];
     if (level >= 2) { k = k.concat(['convert_nl', 'ratio']); }
     if (level >= 3) { k = k.concat(['false_friend', 'unit_sense']); }
+    k.push('split12');   // about 1 item in 5
     return k;
   }
   return {

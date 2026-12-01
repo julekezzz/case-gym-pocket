@@ -20,7 +20,11 @@
     { tag: 'arithmetic slip', key: 'a', label: 'Arithmetic slip' },
     { tag: 'setup', key: 'u', label: 'Setup (wrong formula)' },
     { tag: 'misread', key: 'm', label: 'Misread the question' },
-    { tag: 'order of magnitude', key: 'o', label: 'Order of magnitude (wrong k / m / bn)' }
+    { tag: 'order of magnitude', key: 'o', label: 'Order of magnitude (wrong k / m / bn)' },
+    { tag: 'typo', key: 'y', label: 'Typo / submitted too early' },
+    { tag: 'time pressure', key: 'p', label: 'Time pressure (rushed)' },
+    { tag: 'too hard', key: 'h', label: "Too hard / didn't know how" },
+    { tag: 'misclick', key: 'c', label: 'Misclick (tapped wrong option)' }
   ];
   var AUTO_MS = 700;
   var KEY_STATE = 'casegym.trainer.state.v1', KEY_HISTORY = 'casegym.trainer.history.v1',
@@ -122,6 +126,7 @@
     if (setupChoice && !setupChoice.correct) { return setupChoice.error || 'setup'; }
     if (!isFinite(value) || value === 0) { return 'misread'; }
     var ratio = Math.abs(value / item.answer), k = Math.round(Math.log10(ratio));
+    if (k !== 0 && Math.abs(ratio / Math.pow(10, k) - 1) <= 1e-6) { return 'typo'; }   // same digits, wrong zeros or unit: an entry error
     if (k !== 0 && Math.abs(ratio / Math.pow(10, k) - 1) <= Math.max(0.05, item.tolerance * 2)) { return unitRequired(item) ? 'order of magnitude' : 'scale'; }
     if (item.unit === '%' && item.tags && item.tags.indexOf('% base') >= 0) { return '% base'; }
     return 'arithmetic slip';
@@ -392,6 +397,8 @@
     run.value = NaN;
     run.tag = null;
     run.overtime = false;
+    run.split = null;
+    run.splitGrade = null;
     s.served += 1;
     saveState();
     $('run-level').textContent = 'Level ' + s.level;
@@ -442,8 +449,9 @@
       $('setup').hidden = true;
       $('step2').hidden = true;
       form.hidden = false;
-      input.focus();
+      if (item.split) { buildSplit(item); } else { input.focus(); }
     }
+    if (!item.split) { $('split-panel').hidden = true; $('answer').parentNode.parentNode.hidden = false; $('submit').textContent = 'Enter'; }
     run.itemStart = Date.now();
     renderProgress();
     onTick();
@@ -464,20 +472,22 @@
     if (isTouch()) { $('setup').hidden = true; } else { $('answer').focus(); }
   }
 
-  function submitAnswer(forcedMiss) {
+  function submitAnswer(forcedMiss, splitRes) {
     if (run && run.paused) { return; }
     if (!run || run.phase !== 'answer') {
       if (forcedMiss && run && run.phase === 'setup') { run.setupChoice = null; } else { return; }
     }
-    var raw = $('answer').value;
-    var value = forcedMiss ? NaN : parseAnswer(raw, run.item);
+    if (run.item.split && !forcedMiss && !splitRes) { splitNext(); return; }
+    var raw = splitRes ? splitRes.raw : $('answer').value;
+    var value = forcedMiss ? NaN : (splitRes ? splitRes.v.z : parseAnswer(raw, run.item));
+    if (splitRes) { run.splitGrade = splitRes.g; }
     if (!forcedMiss && !isFinite(value)) {
       $('unit-hint').textContent = 'Could not read that as a number. Examples: 450m, 1.2bn, 12.5%, 3,5 miljard.';
       return;
     }
     var secs = (Date.now() - run.itemStart) / 1000;
     var setupOk = run.item.setup_options ? !!(run.setupChoice && run.setupChoice.correct) : null;
-    var numOk = isCorrect(value, run.item);
+    var numOk = splitRes ? splitRes.g.ok : isCorrect(value, run.item);
     var ok = numOk && setupOk !== false && !forcedMiss;
     var level = state[run.mod].level;
     var quick = !!(prefs.auto && ok && secs <= target(run.mod, level));
@@ -488,8 +498,10 @@
     $('answer').blur();
     var res = { id: run.item.id, kind: run.item.kind, level: state[run.mod].level, lang: run.item.lang, ok: ok, seconds: Math.round(secs * 10) / 10,
       answer: run.item.answer, given: isFinite(value) ? value : null, tag: null, reserve: !!run.reserve, auto: quick, unit_mode: run.item.unit_mode };
-    if (setupOk !== null) { res.setup_ok = setupOk; }
+    if (setupOk !== null) { res.setup_ok = setupOk; if (run.setupChoice) { res.setup_chosen = run.setupChoice.text; } }
     if (forcedMiss) { res.timeout = true; }
+    if (splitRes) { res.split = splitLog(splitRes); }
+    res.tags = []; res.head_correct = false;
     run.results.push(res);
     run.current = res;
     showFeedback(res, raw, forcedMiss, quick);
@@ -503,45 +515,93 @@
   }
 
   function showFeedback(res, raw, forcedMiss, quick) {
-    var item = run.item;
+    var item = run.item, ch = run.setupChoice, setupWrong = res.setup_ok === false;
     $('feedback').hidden = false;
     $('feedback').classList.toggle('quick', !!quick);
     $('view-run').classList.add('phase-feedback');
-    var v = $('verdict');
+    var fbb = document.querySelector('#feedback .fbbody'); if (fbb) { fbb.scrollTop = 0; }   // a new feedback always starts at the verdict
+    var v = $('verdict'), tgt = target(run.mod, res.level), ex = null;
     if (quick) { v.textContent = '✓ ' + fmtSecs(res.seconds); v.className = 'verdict good'; }
     else if (res.ok) { v.textContent = 'Correct · ' + fmtSecs(res.seconds); v.className = 'verdict good'; }
     else if (forcedMiss) { v.textContent = 'Out of time (2× target) · counted as a miss'; v.className = 'verdict bad'; }
-    else if (suggestTag(run.value, item, null) === 'order of magnitude') { v.textContent = 'Wrong magnitude (k / m / bn) · counted as a miss'; v.className = 'verdict bad'; }
-    else if (res.setup_ok === false && isCorrect(run.value, item)) { v.textContent = 'Right number, wrong setup · counted as a miss'; v.className = 'verdict bad'; }
-    else { v.textContent = 'Not quite · ' + fmtSecs(res.seconds); v.className = 'verdict bad'; }
-    var tgt = target(run.mod, res.level);
+    else if (run.splitGrade) {
+      v.textContent = 'Split chain broken · ' + run.splitGrade.msg + ' · ' + fmtSecs(res.seconds) + ' · counted as a miss';
+      v.className = 'verdict bad';
+    } else {
+      ex = C.explainMiss(run.value, item, raw);
+      var lead;
+      if (setupWrong && isCorrect(run.value, item)) { lead = 'Right number, wrong setup'; }
+      else if (setupWrong) { lead = 'Wrong setup'; }
+      else if (item.setup_options) { lead = 'Setup right, number off'; }
+      else { lead = 'Not quite'; }
+      v.textContent = lead + (setupWrong && isCorrect(run.value, item) ? '' : ' · ' + ex.text) + ' · ' + fmtSecs(res.seconds) + ' · counted as a miss';
+      v.className = 'verdict bad';
+    }
+    if (res.ok && run.splitGrade && !run.splitGrade.easy) { v.textContent += " · Works, but there's an easier split"; }
     if (res.ok && res.seconds > tgt) { v.textContent += ' (over the ' + tgt + ' s target)'; }
-    $('compare').textContent = (forcedMiss ? '' : 'You: ' + raw.trim() + ' · ') + 'Answer: ' + item.answer_text;
+    var cmp = $('compare');
+    clear(cmp);
+    if (!forcedMiss) { cmp.appendChild(el('div', res.ok ? null : 'cmp-you-bad', 'You: ' + raw.trim())); }
+    cmp.appendChild(el('div', 'cmp-right', 'Answer: ' + item.answer_text));
+    if (run.splitGrade && item.split && (!res.ok || !run.splitGrade.easy)) {
+      C.splitEasyText(item.split).forEach(function (t) { cmp.appendChild(el('div', 'cmp-right', 'Easy split: ' + t)); });
+    }
+    if (setupWrong && item.setup_options) {
+      var right = null;
+      item.setup_options.forEach(function (o) { if (o.correct) { right = o; } });
+      if (ch) { cmp.appendChild(el('div', 'cmp-you-bad', 'You chose: ' + ch.text)); }
+      if (right) { cmp.appendChild(el('div', 'cmp-right', 'Right setup: ' + right.text)); }
+      if (ch && ch.why) { cmp.appendChild(el('div', 'cmp-why', 'Why yours is wrong: ' + ch.why)); }
+    }
     var sol = $('solution');
     clear(sol);
     (item.solution || []).forEach(function (line) { sol.appendChild(el('li', null, line)); });
     $('sowhat').textContent = item.sowhat ? 'So what: ' + item.sowhat : '';
+    $('sowhat').hidden = !item.sowhat;
     if (!res.ok) {
-      var suggested = suggestTag(run.value, item, run.setupChoice);
-      if (forcedMiss) { suggested = run.item.setup_options && !run.setupChoice ? 'setup' : 'arithmetic slip'; }
-      renderTags(suggested);
+      var suggested = suggestTag(run.value, item, ch);
+      if (forcedMiss) { suggested = run.item.setup_options && !ch ? 'setup' : 'arithmetic slip'; }
+      res.auto_guess = suggested;
+      var tags = [suggested];
+      if (!forcedMiss && res.seconds > tgt && tags.indexOf('time pressure') < 0) { tags.push('time pressure'); }
+      if (forcedMiss) { tags = ['time pressure']; res.auto_guess = 'time pressure'; }
+      renderTags(tags);
+      setHeadRight(false);
       $('tagger').hidden = false;
-    }
+    } else { $('tagger').hidden = true; }
   }
 
+  function setHeadRight(on) {
+    if (run && run.current) { run.current.head_correct = !!on; }
+    var b = $('head-right');
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    b.textContent = 'The answer in my head was right: ' + (on ? 'yes' : 'no');
+  }
+  $('head-right').onclick = function () { setHeadRight(!(run && run.current && run.current.head_correct)); };
+
+  /* Tags are a set: tap to switch one on or off. tag = the first one (the main cause). */
   function renderTags(selected) {
-    run.tag = selected;
-    if (run.current) { run.current.tag = selected; }
+    var set = Array.isArray(selected) ? selected.slice() : [selected];
+    if (run.current) { run.current.tags = set; run.current.tag = set[0] || null; }
+    run.tag = set[0] || null;
     var box = $('tags');
     clear(box);
     TAGS.forEach(function (t) {
-      var b = el('button', 'tag' + (t.tag === selected ? ' on' : ''));
+      var on = set.indexOf(t.tag) >= 0;
+      var b = el('button', 'tag' + (on ? ' on' : ''));
       b.type = 'button';
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
       b.appendChild(el('kbd', null, t.key.toUpperCase()));
       b.appendChild(document.createTextNode(' ' + t.label));
-      b.onclick = function () { renderTags(t.tag); };
+      b.onclick = function () { toggleTag(t.tag); };
       box.appendChild(b);
     });
+  }
+  function toggleTag(tag) {
+    var cur = (run.current && run.current.tags) ? run.current.tags.slice() : [];
+    var i = cur.indexOf(tag);
+    if (i >= 0) { cur.splice(i, 1); } else { cur.push(tag); }
+    renderTags(cur);
   }
 
   /* Promotion/demotion over the last WINDOW items at the current level, plus spaced re-serve of missed kinds. */
@@ -642,19 +702,25 @@
     var items = r.results.length, correct = r.results.filter(function (x) { return x.ok; }).length;
     var secs = r.results.reduce(function (a, x) { return a + x.seconds; }, 0);
     var tags = {};
-    r.results.forEach(function (x) { if (!x.ok && x.tag) { tags[x.tag] = (tags[x.tag] || 0) + 1; } });
+    r.results.forEach(function (x) { if (!x.ok) { (x.tags && x.tags.length ? x.tags : (x.tag ? [x.tag] : [])).forEach(function (t) { tags[t] = (tags[t] || 0) + 1; }); } });
+    var headRight = r.results.filter(function (x) { return !x.ok && x.head_correct; }).length;
     var stamp = new Date();
     var rec = {
       id: 'gym-' + r.mod + '-' + stamp.getTime().toString(36) + '-' + C.uid(C.mulberry32(C.randomSeed())).slice(0, 4),
       date: today(), module: r.mod, items: items, correct: correct, seconds: Math.round(secs * 10) / 10,
       accuracy: Math.round(correct / items * 1000) / 1000,
       median_seconds: Math.round(median(r.results.map(function (x) { return x.seconds; })) * 10) / 10,
-      level_start: r.levelStart, level_end: state[r.mod].level, level_changes: r.levelChanges, tags: tags,
+      level_start: r.levelStart, level_end: state[r.mod].level, level_changes: r.levelChanges, tags: tags, head_correct: headRight,
       lvl_win: winSummary(state[r.mod].window),
       pressure: r.pressure, sprint: r.mode === 'time' ? '10min' : r.n + ' items', source: viaServer() ? 'trainer' : 'trainer-file',
       results: r.results.map(function (x) {
         var o = { id: x.id, kind: x.kind, level: x.level, ok: x.ok, s: x.seconds };
-        if (x.tag) { o.tag = x.tag; }
+        if (x.tags && x.tags.length) { o.tags = x.tags; o.tag = x.tags[0]; } else if (x.tag) { o.tag = x.tag; }
+        if (x.head_correct) { o.head_correct = true; }
+        if (x.setup_chosen) { o.setup_chosen = x.setup_chosen; }
+        if (x.auto_guess) { o.auto_guess = x.auto_guess; }
+        if (x.split) { o.split = x.split; }
+        o.item_kind = x.kind;
         if (x.setup_ok === false) { o.setup_ok = false; }
         if (x.timeout) { o.timeout = true; }
         if (x.reserve) { o.reserve = true; }
@@ -694,6 +760,10 @@
       keys.forEach(function (k) { ul.appendChild(el('li', null, k + ': ' + rec.tags[k])); });
       tg.appendChild(ul);
       tg.appendChild(el('p', 'hint', 'Most frequent: "' + keys[0] + '". Those item types come back in the next sprints until you get them right twice.'));
+    }
+    var misses = rec.items - rec.correct;
+    if (misses > 0 && rec.head_correct > 0) {
+      tg.appendChild(el('p', null, rec.head_correct + ' of ' + misses + ' miss' + (misses === 1 ? ' was an entry error' : 'es were entry errors') + ' with the right answer in your head. They still count as misses for accuracy and promotion.'));
     }
     var lv = $('sum-levels');
     clear(lv);
@@ -776,6 +846,88 @@
     reader.readAsText(file);
   }
 
+
+  // ---- Split it: fill-in fields ---------------------------------------------------------------------
+  function splitOrder(sp) { return (sp.shift ? ['s'] : []).concat(['a', 'b', 'x', 'y', 'z']); }
+  function buildSplit(item) {
+    var sp = item.split, lang = item.lang, u = sp.unit_text || '', n = function (x) { return C.num(x, lang, 4); };
+    run.split = { vals: {}, op: '+', active: splitOrder(sp)[0], btn: {}, opBtn: [], opTxt: [] };
+    var panel = $('split-panel');
+    clear(panel);
+    panel.hidden = false;
+    $('answer').parentNode.parentNode.hidden = true;   // the single-number field is not used here
+    function field(f) {
+      var b = el('button', 'sf', '·'); b.type = 'button'; b.setAttribute('data-f', f);
+      b.onclick = function () { if (run && run.split && run.phase === 'answer') { run.split.active = f; renderSplit(); } };
+      run.split.btn[f] = b;
+      return b;
+    }
+    function pair(f) { var w = el('span', 'split-pair'); w.appendChild(field(f)); if (u) { w.appendChild(el('span', 'su', u)); } return w; }
+    function t(x) { return el('span', null, x); }
+    function opBtn(tappable) {
+      var b = el('button', tappable ? 'sop' : 'sop static', '+'); b.type = 'button';
+      if (tappable) { b.setAttribute('aria-label', 'Plus or minus: tap to switch'); b.onclick = function () { if (run && run.split && run.phase === 'answer') { run.split.op = run.split.op === '+' ? '-' : '+'; renderSplit(); } }; run.split.opBtn.push(b); }
+      else { b.disabled = true; run.split.opTxt.push(b); }
+      return b;
+    }
+    var r;
+    if (sp.shift) { r = el('div', 'split-row'); r.appendChild(t(n(sp.dividend) + u + ' ÷ ' + n(sp.divisor) + ' =')); r.appendChild(pair('s')); r.appendChild(t('÷ ' + n(sp.d))); panel.appendChild(r); }
+    r = el('div', 'split-row'); r.appendChild(t(n(sp.D) + u + ' =')); r.appendChild(pair('a')); r.appendChild(opBtn(true)); r.appendChild(pair('b')); panel.appendChild(r);
+    r = el('div', 'split-row');
+    var p1 = el('span', 'split-pair'); p1.appendChild(t('a ÷ ' + n(sp.d) + ' =')); p1.appendChild(pair('x'));
+    var p2 = el('span', 'split-pair'); p2.appendChild(t('b ÷ ' + n(sp.d) + ' =')); p2.appendChild(pair('y'));
+    r.appendChild(p1); r.appendChild(p2); panel.appendChild(r);
+    r = el('div', 'split-row'); r.appendChild(t('x')); r.appendChild(opBtn(false)); r.appendChild(t('y =')); r.appendChild(pair('z')); panel.appendChild(r);
+    renderSplit();
+  }
+  function renderSplit() {
+    var S = run && run.split; if (!S) { return; }
+    var order = splitOrder(run.item.split);
+    order.forEach(function (f) {
+      var b = S.btn[f], val = S.vals[f] || '';
+      b.textContent = val === '' ? '·' : val;
+      b.classList.toggle('on', S.active === f);
+    });
+    var sym = S.op === '-' ? '−' : '+';
+    S.opBtn.concat(S.opTxt).forEach(function (b) { b.textContent = sym; });
+    var last = S.active === order[order.length - 1];
+    $('key-enter').textContent = last ? 'Submit' : 'Next field';
+    $('submit').textContent = last ? 'Enter' : 'Next field';
+  }
+  function splitKey(k) {
+    var S = run.split, f = S.active, v = S.vals[f] || '';
+    if (k === 'back') { S.vals[f] = v.slice(0, -1); }
+    else if (k === 'sep') { var sep = run.item.lang === 'nl' ? ',' : '.'; if (v.indexOf(sep) < 0 && v.length < 8) { S.vals[f] = v + (v === '' ? '0' : '') + sep; } }
+    else if (/^\d$/.test(k)) { if (v.length < 8) { S.vals[f] = v + k; } }
+    else if (k === 'neg') { S.op = S.op === '-' ? '+' : '-'; }   // the minus key flips +/−, as the tap on the sign does
+    else { return; }
+    renderSplit();
+  }
+  function splitValues() {
+    var S = run.split, lang = run.item.lang, v = { op: S.op };
+    splitOrder(run.item.split).forEach(function (f) { var x = S.vals[f]; v[f] = x ? parseDigits(x, lang) : null; });
+    return v;
+  }
+  function splitNext() {
+    var S = run.split, order = splitOrder(run.item.split), i = order.indexOf(S.active);
+    if (i < order.length - 1) { S.active = order[i + 1]; renderSplit(); return; }
+    var v = splitValues(), g = C.gradeSplit(run.item.split, v);
+    if (g.msg === 'Fill every field.' && g.wrong) { S.active = g.wrong; renderSplit(); $('unit-hint').textContent = 'Fill every field first.'; return; }
+    var sg = v.op === '-' ? '−' : '+';
+    var raw = [v.s !== undefined && v.s !== null ? 's ' + S.vals.s : '', S.vals.a + ' ' + sg + ' ' + S.vals.b, '→ ' + S.vals.x + ' ' + sg + ' ' + S.vals.y + ' = ' + S.vals.z].filter(function (x) { return x; }).join(' ');
+    S.graded = g;
+    splitOrder(run.item.split).forEach(function (f) { S.btn[f].disabled = true; S.btn[f].classList.remove('on'); });
+    if (g.wrong && !g.ok) { S.btn[g.wrong].classList.add('bad'); }
+    S.opBtn.forEach(function (b) { b.disabled = true; });
+    submitAnswer(false, { v: v, g: g, raw: raw });
+  }
+  function splitLog(r) {
+    var v = r.v, o = { a: v.a, op: v.op, b: v.b, x: v.x, y: v.y, z: v.z, easy: !!r.g.easy };
+    if (v.s !== undefined && v.s !== null) { o.s = v.s; }
+    if (r.g.wrong) { o.wrong = r.g.wrong; }
+    return o;
+  }
+
   // ---- on-screen keypad (touch devices) ---------------------------------------------------------
   function isTouch() { try { return !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches); } catch (e) { return false; } }
   function configureKeypad(item) {
@@ -796,7 +948,9 @@
   }
   function pressKey(k) {
     var inp = $('answer');
-    if (!run || inp.disabled) { return; }
+    if (!run) { return; }
+    if (run.split && run.phase === 'answer') { if (k === 'enter') { splitNext(); } else { splitKey(k); } return; }
+    if (inp.disabled) { return; }
     var v = inp.value;
     if (k === 'enter') { if (run.phase === 'answer') { submitAnswer(false); } return; }
     if (k === 'back') { inp.value = v.slice(0, -1); return; }
@@ -835,12 +989,20 @@
     }
     if (view !== 'run' || !run) { return; }
     if (k === 'Escape') { e.preventDefault(); endSprint(); return; }
+    if (run.split && run.phase === 'answer') {
+      if (k === 'Enter') { e.preventDefault(); splitNext(); return; }
+      if (k === 'Backspace') { e.preventDefault(); splitKey('back'); return; }
+      if (k === '.' || k === ',') { e.preventDefault(); splitKey('sep'); return; }
+      if (k === '+' || k === '-') { e.preventDefault(); run.split.op = k; renderSplit(); return; }
+      if (/^\d$/.test(k)) { e.preventDefault(); splitKey(k); return; }
+      if (k === 'Tab') { e.preventDefault(); var o = splitOrder(run.item.split), j = o.indexOf(run.split.active); run.split.active = o[(j + 1) % o.length]; renderSplit(); return; }
+    }
     if (run.phase === 'setup' && k >= '1' && k <= '4') { e.preventDefault(); chooseSetup(Number(k) - 1); return; }
     if (run.phase === 'feedback') {
       if (k === 'Enter') { e.preventDefault(); advance(); return; }
       if (run.results.length && !run.current.ok) {
         for (var i = 0; i < TAGS.length; i++) {
-          if (k.toLowerCase() === TAGS[i].key) { e.preventDefault(); renderTags(TAGS[i].tag); return; }
+          if (k.toLowerCase() === TAGS[i].key) { e.preventDefault(); toggleTag(TAGS[i].tag); return; }
         }
       }
     }
@@ -899,6 +1061,7 @@
   });
 
   // exposed for quick checks in the console (no globals otherwise)
-  window.GymApp = { parseAnswer: parseAnswer, isCorrect: isCorrect, suggestTag: suggestTag,
+  window.GymApp = { reserve: function (mod, kind) { if (state[mod]) { state[mod].queue.unshift({ kind: kind, step: 0, due: 0 }); saveState(); } },
+    parseAnswer: parseAnswer, isCorrect: isCorrect, suggestTag: suggestTag,
     currentItem: function () { return run && run.item ? { item: run.item, phase: run.phase, level: state[run.mod].level, target: target(run.mod, state[run.mod].level) } : null; } };
 })();

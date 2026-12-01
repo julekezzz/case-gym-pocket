@@ -111,6 +111,7 @@
 
       <form id="answer-form" class="answer" autocomplete="off">
         <p class="step" id="step2" hidden>Step 2: the number</p>
+        <div id="split-panel" class="split" hidden aria-label="Split it: fill in the fields"></div>
         <div class="row">
           <div class="field"><input id="answer" type="text" inputmode="decimal" spellcheck="false" autocapitalize="off" aria-label="Your answer"><span id="unit-suffix" class="unit-suffix" hidden></span></div>
           <button type="submit" id="submit" class="enter-btn">Enter</button>
@@ -141,12 +142,13 @@
       <div id="feedback" class="feedback" hidden>
         <div class="fbbody">
         <p id="verdict" class="verdict"></p>
-        <p id="compare" class="compare"></p>
+        <div id="compare" class="compare"></div>
         <ol id="solution" class="solution"></ol>
         <p id="sowhat" class="sowhat"></p>
         <div id="tagger" class="tagger" hidden>
-          <p class="step">Likely cause (guessed for you; tap another to change, or just Next)</p>
+          <p class="step">Why did it go wrong? (guessed for you; tap to change, several allowed)</p>
           <div id="tags" class="tags"></div>
+          <button type="button" id="head-right" class="toggle head-right" aria-pressed="false">The answer in my head was right: no</button>
         </div>
         </div>
         <p class="row nextrow"><button type="button" id="btn-next" class="big">Next</button>

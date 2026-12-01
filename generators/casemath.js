@@ -16,7 +16,155 @@
   function eur(x, L) { return C.money(x, 'en', L >= 4 ? 'abbr' : 'word'); }
   function big(x) { return Math.abs(x) >= 1e6 ? C.scaled(x, 'en', 'word') : n(x); }
   function p(x) { return C.pct(x); }
-  function D(text, error) { return { text: text, error: error || 'setup' }; }
+  // why_wrong: one line per distractor, tied to its typical error (shown on a setup miss)
+  var WHY = {
+    'Fixed costs ÷ (price × variable cost %)': 'Variable cost % is a share of price: the margin per unit is price × (1 − that %), not price × that %.',
+    'Fixed costs ÷ price': 'Price is revenue per unit, not profit per unit: each unit first pays its own variable cost, so only price − variable cost goes to fixed costs.',
+    'Fixed costs × variable cost % ÷ price': 'Multiplying fixed costs by a percentage has no meaning here: fixed costs are covered by the margin per unit, so divide by it.',
+    '(Fixed costs ÷ price) × variable cost %': 'This scales the wrong quantity: breakeven is fixed costs ÷ margin per unit, with no extra percentage on top.',
+    'Monthly fixed costs ÷ (price − variable cost per unit)': 'Monthly costs over a per-unit margin give units per month, not per year: the question asks per year (× 12).',
+    'Monthly fixed costs × 12 ÷ price': 'Price ignores the variable cost: use the margin (price − variable cost) per unit.',
+    'Monthly fixed costs ÷ 12 ÷ (price − variable cost per unit)': 'Monthly costs are already per month: dividing by 12 again shrinks the answer 12×. To go to a year you multiply by 12.',
+    'Monthly fixed costs × 12 ÷ variable cost per unit': 'Variable cost is what each unit costs, not what it contributes: divide by price − variable cost.',
+    'Fixed costs ÷ (price − variable cost per unit) + target profit': 'Target profit is euros, units are units: add the profit to the amount to cover first, then divide by the margin.',
+    '(Fixed costs − target profit) ÷ (price − variable cost per unit)': 'A target profit must be earned on top of the fixed costs, so it is added, not subtracted.',
+    '(Fixed costs + target profit) ÷ price': 'Price is revenue per unit, not what is left per unit after variable costs: use price − variable cost.',
+    'Fixed costs ÷ (price − variable cost per unit)': 'That is plain breakeven: it forgets that the target profit must be earned on top of the fixed costs.',
+    'Fixed costs ÷ variable cost per unit': 'Variable cost is what each unit costs, not what it contributes: divide by price − variable cost.',
+    '(Fixed costs + variable cost per unit) ÷ price': 'Variable cost is paid on every unit, so it belongs in the per-unit margin, not added once to fixed costs.',
+    'Fixed costs × (price − variable cost per unit)': 'Costs are covered by dividing by the margin per unit: multiplying gives euros squared, not a number of units.',
+    'Annual savings ÷ investment': 'Upside down: payback is how many years of savings repay the investment, so investment ÷ annual savings.',
+    'Investment ÷ (annual savings × 12)': 'Annual savings are already per year: × 12 turns them into 12 years of savings.',
+    'Investment × annual savings': 'Multiplying gives euros squared: payback is a division, investment ÷ savings per year.',
+    '(Investment − annual savings) ÷ annual savings': 'This subtracts the first year of savings: payback counts every year from the start, investment ÷ savings.',
+    'Investment ÷ (deliveries × saving per delivery)': 'This forgets the yearly licence: the net saving is deliveries × saving − licence.',
+    'Investment ÷ saving per delivery': 'Saving per delivery is one delivery: multiply by the number of deliveries per year to get the yearly saving.',
+    'Investment ÷ (deliveries × saving per delivery + yearly licence)': 'The licence is a cost: it reduces the yearly saving, so subtract it.',
+    '(Investment + yearly licence) ÷ deliveries': 'This mixes one-off and yearly amounts and drops the saving per delivery: payback is investment ÷ net yearly saving.',
+    'Investment ÷ monthly savings': 'Monthly savings give payback in months, not years: multiply by 12 first (or divide the answer by 12).',
+    'Investment × 12 ÷ monthly savings': 'Multiplying the investment by 12 inflates payback 12×: put the 12 on the monthly savings.',
+    'Monthly savings × 12 ÷ investment': 'Upside down: payback is investment ÷ yearly savings.',
+    'Investment ÷ (monthly savings ÷ 12)': 'A month is 1/12 of a year, so a yearly saving is monthly × 12, not ÷ 12.',
+    '(Revenue − costs) ÷ costs': 'Margin is always relative to revenue, not to costs: that ratio is a markup.',
+    'Costs ÷ revenue': 'That is the cost share, not the margin: the margin is what is left, (revenue − costs) ÷ revenue.',
+    '(Revenue − costs) ÷ (revenue + costs)': 'The denominator is revenue alone: adding costs to it has no meaning.',
+    'Revenue ÷ costs': 'That is a ratio of revenue to costs, not a share of revenue left over as profit.',
+    '(Revenue − cost of goods) ÷ revenue': 'This is the gross margin: it forgets the other costs that are also taken out before profit.',
+    '(Revenue − cost of goods − other costs) ÷ (cost of goods + other costs)': 'Profit margin is relative to revenue, not to total costs.',
+    '(Cost of goods + other costs) ÷ revenue': 'That is the share of revenue that goes on costs: the margin is what is left over.',
+    '(Revenue − other costs) ÷ revenue': 'This forgets the cost of goods: both cost types come off revenue.',
+    '(price − variable cost) ÷ price': 'This is the margin per unit, not the margin on the whole business: fixed costs and volume are missing.',
+    '(units × (price − variable cost) − fixed costs) ÷ fixed costs': 'Margin is relative to revenue, not to fixed costs.',
+    '(units × price − fixed costs) ÷ (units × price)': 'This forgets the variable costs: profit = units × (price − variable cost) − fixed costs.',
+    '(units × (price − variable cost) − fixed costs) ÷ (units × variable cost)': 'Margin is relative to revenue (units × price), not to variable costs.',
+    'Households × spend per household per year': 'Not every household buys: multiply by the share that does first.',
+    'Households × share with a dog × spend ÷ 12': 'The spend is already per year: dividing by 12 turns it into a monthly figure.',
+    'Households ÷ share with a dog × spend': 'A share multiplies the number of households that qualify: dividing by it makes the market bigger, not smaller.',
+    'Households × share with a dog': 'That is the number of dog owners, not a market size in euros: multiply by spend as well.',
+    'Households × share subscribing × monthly fee': 'The fee is per month while the market is asked per year: multiply by 12.',
+    'Households × monthly fee × 12': 'Not every household subscribes: apply the subscribing share.',
+    'Households × share subscribing × monthly fee ÷ 12': 'To go from per month to per year you multiply by 12, not divide.',
+    'Households × share subscribing × monthly fee × 52': 'A monthly fee has 12 payments a year, not 52 (that is weeks).',
+    'People × share buying × cups per week × price': 'Cups are per week: a year has 52 weeks, so multiply by 52.',
+    'People × share buying × cups per week × 12 × price': 'Cups per week × 12 mixes weeks and months: a year has 52 weeks.',
+    'People × cups per week × 52 × price': 'Not everyone buys coffee at a café: apply the share first.',
+    'People × share buying × 52 × price': 'This forgets the cups per week: 52 weeks × cups per week = cups a year.',
+    'People × share with a garden × spend': 'Gardens belong to households, not people: convert people to households first.',
+    'People × people per household × share with a garden × spend': 'People per household is a divisor: households = people ÷ people per household.',
+    'People ÷ people per household × spend': 'Not every household has a garden: apply the share.',
+    'People ÷ people per household × share with a garden × spend ÷ 12': 'The spend is already per year: do not divide by 12.',
+    'People ÷ people per household × ownership share × lifetime × price': 'Multiplying by lifetime counts the stock many times: yearly sales = stock ÷ lifetime.',
+    'People ÷ people per household × ownership share × price': 'That is the value of the stock owned, not what is sold per year: divide by the lifetime.',
+    'People × ownership share ÷ lifetime × price': 'Ownership is per household, not per person: convert people to households first.',
+    'People ÷ people per household ÷ lifetime × price': 'This forgets the ownership share: not every household owns one.',
+    'Our sales ÷ (market − our sales)': 'Market share is relative to the whole market, which already includes us.',
+    'Market ÷ our sales': 'Upside down: share = our sales ÷ market.',
+    '(Market − our sales) ÷ market': 'That is the share of everyone else, not ours.',
+    'Our sales ÷ market ÷ 12': 'Dividing by 12 changes the period, not the share: a share has no time basis once both figures are per year.',
+    'Market size ÷ market share': 'Upside down: our sales = market × share.',
+    'Market size × (1 − market share)': 'That is what the others sell, not us.',
+    'Market size × market share ÷ 12': 'This gives a monthly figure: the question asks per year.',
+    'Market size ÷ (1 − market share)': 'Dividing by (1 − share) has no meaning here: our sales are share × market.',
+    'Client ÷ (A + B + others)': 'The client is part of the market: compare with the total, which includes it.',
+    'Client ÷ A': 'That compares with one rival, not the whole market.',
+    'Client ÷ (client + A + B)': 'This leaves out the other players: the total market includes them.',
+    '(A + B + others) ÷ client': 'Upside down and with the wrong total: share = client ÷ whole market.',
+    'Our revenue ÷ units sold in market': 'Revenue in euros over units sold is a price, not a share: convert revenue to units first.',
+    'Our revenue × average price ÷ units sold in market': 'Revenue × price has no meaning: to get our units divide revenue by price.',
+    'Units sold in market × average price ÷ our revenue': 'This compares market revenue with ours, upside down.',
+    'Our revenue ÷ average price': 'That gives our units, not a share: divide by the units of the whole market.',
+    'New cups × profit per new cup − new cups × cannibalised share × profit per regular cup': 'This is the correct setup except for the campaign cost, which also comes off.',
+    'Members ÷ churn rate': 'Churn is a rate per period: members lost per period = members × churn.',
+    'Members × (1 − churn rate)': 'That is the members who stay, not the ones who leave.',
+    'Members × churn rate × 12': 'The rate already tells the period: do not multiply by 12 unless the churn is monthly and the answer yearly.',
+    'Members ÷ (1 − churn rate)': 'Dividing by the retention rate has no meaning: members lost = members × churn.',
+    'E-bikes in use × average lifetime': 'Replacements per year = stock ÷ lifetime, not stock × lifetime.',
+    'E-bikes in use ÷ (lifetime × 12)': 'The lifetime is in years: do not convert it to months for a yearly answer.',
+    'E-bikes in use × (1 − 1 ÷ lifetime)': 'That is the stock that survives a year, not the ones replaced.',
+    'Average lifetime ÷ e-bikes in use': 'Upside down: replacements per year = stock ÷ lifetime.',
+    'Customers × growth target': 'Growth is net: you also have to replace the customers lost to churn.',
+    'Customers × (growth target − churn rate)': 'That is net growth: gross additions must cover growth plus the churn you replace.',
+    'Customers × churn rate': 'That only replaces lost customers: it forgets the growth target.',
+    'Customers × (1 + growth target) ÷ churn rate': 'This mixes growth and churn as a ratio: additions = customers × (growth + churn).',
+    'Monthly fee ÷ monthly churn rate': 'Lifetime value uses profit, not revenue: take the margin on the fee.',
+    'Monthly profit × monthly churn rate': 'Lifetime value = monthly profit × expected lifetime = profit ÷ churn, not × churn.',
+    'Monthly profit × 12 ÷ monthly churn rate': 'Monthly profit ÷ monthly churn already counts months: do not multiply by 12 as well.',
+    'Monthly fee × monthly churn rate': 'Multiplying by the churn rate shrinks revenue instead of adding up the lifetime.',
+    'Capacity ÷ utilisation': 'Utilisation is a share of capacity actually used: output = capacity × utilisation.',
+    'Capacity × (1 − utilisation)': 'That is the unused capacity, not the output.',
+    'Capacity − utilisation': 'A capacity and a percentage have different units: they cannot be subtracted.',
+    'Capacity ÷ output': 'That gives 1 ÷ utilisation: utilisation = output ÷ capacity.',
+    '(Capacity − output) ÷ capacity': 'That is the unused share, not the used share.',
+    '(Capacity − output) ÷ output': 'Utilisation is relative to capacity, not to output.',
+    'Demand ÷ capacity per machine': 'This assumes the machines run at 100%: utilisation reduces the effective capacity.',
+    'Demand × utilisation ÷ capacity per machine': 'Utilisation lowers what a machine delivers, so it raises the number of machines needed: divide by it.',
+    'Demand ÷ (capacity per machine × (1 − utilisation))': 'Utilisation is the share used, not the share lost.',
+    'Capacity per machine × utilisation ÷ demand': 'Upside down: machines needed = demand ÷ effective capacity per machine.',
+    'Hours per day × 60 ÷ minutes per scan × days per year': 'This forgets utilisation: the machine is not busy all day.',
+    'Hours per day ÷ minutes per scan × days per year × utilisation': 'Hours and minutes mix: convert the hours to minutes first (× 60).',
+    'Hours per day × 60 × minutes per scan × days per year × utilisation': 'Scans per day = minutes available ÷ minutes per scan, not times.',
+    'Hours per day × 60 ÷ minutes per scan × days per year ÷ utilisation': 'Utilisation reduces the number of scans: multiply by it, do not divide.',
+    'Annual cash × discount rate': 'A perpetuity is worth cash ÷ rate: multiplying by the rate gives a tiny number.',
+    'Annual cash ÷ (1 + discount rate)': 'That discounts a single payment by one year: a perpetuity is cash ÷ rate.',
+    'Annual cash × (1 + discount rate)': 'That compounds one payment forward: a perpetuity is cash ÷ rate.',
+    'Annual cash ÷ (1 − discount rate)': 'The perpetuity formula is cash ÷ rate, not cash ÷ (1 − rate).',
+    'Toll revenue ÷ discount rate': 'Costs come off first: value = (revenue − running costs) ÷ rate.',
+    '(Toll revenue − running costs) × discount rate': 'A perpetuity is divided by the rate, not multiplied.',
+    'Toll revenue ÷ discount rate − running costs': 'Running costs recur every year, so they also need ÷ rate: take them off before dividing.',
+    '(Toll revenue + running costs) ÷ discount rate': 'Costs reduce the cash: subtract them.',
+    "Next year's cash ÷ (discount rate + growth rate)": 'Growth raises value: the divisor is rate − growth.',
+    "Next year's cash ÷ discount rate": 'This ignores growth: with growth the divisor is rate − growth.',
+    "Next year's cash × (1 + growth rate) ÷ discount rate": "Next year's cash already includes the growth: do not add another year of it.",
+    "Next year's cash × (discount rate − growth rate)": 'You divide by (rate − growth), not multiply.',
+    'Fixed costs ÷ loaves': 'That is only the fixed cost per loaf: the variable cost per loaf comes on top.',
+    '(Fixed costs + variable cost per loaf) ÷ loaves': 'Variable cost is per loaf and must not be added once to fixed costs: add it after dividing.',
+    'Fixed costs × variable cost per loaf ÷ loaves': 'Multiplying fixed and variable costs has no meaning: fixed ÷ loaves + variable per loaf.',
+    'Variable cost per loaf × loaves ÷ fixed costs': 'Upside down: cost per loaf = fixed ÷ loaves + variable.',
+    'Fixed costs ÷ old volume + variable cost per loaf': 'The fixed costs spread over the new volume: use the volume the question asks about.',
+    'Fixed costs ÷ new volume': 'That leaves out the variable cost per loaf.',
+    '(Fixed costs + variable cost per loaf) ÷ new volume': 'Variable cost is per loaf: do not add it once to fixed costs.',
+    'Fixed costs ÷ (new volume − old volume) + variable cost per loaf': 'Fixed costs are spread over all loaves, not only the extra ones.',
+    'Fixed costs ÷ monthly loaves + variable cost per loaf': 'Fixed costs are yearly while the loaves are monthly: the units must match.',
+    'Fixed costs ÷ 12 ÷ monthly loaves': 'This still misses the variable cost per loaf.',
+    '(Fixed costs + variable cost per loaf) ÷ (monthly loaves × 12)': 'Variable cost is per loaf: do not add it once to fixed costs.',
+    'Fixed costs × 12 ÷ monthly loaves + variable cost per loaf': 'Fixed costs are already yearly: multiplying by 12 overstates them.',
+    'Price change − volume loss': 'Revenue = price × volume, so the effects multiply: (1 + price change) × (1 − volume loss) − 1.',
+    'Price change only (volume does not matter)': 'Volume matters: revenue is price × volume.',
+    '(1 + price change) ÷ (1 − volume loss) − 1': 'Both effects multiply, they do not divide.',
+    '(1 − price change) × (1 + volume loss) − 1': 'The signs are the wrong way round: a price rise is +, a volume loss is −.',
+    'Old volume × price increase in €': 'This forgets the volume lost: new volume × new price vs old.',
+    'New volume × new price − old volume × old price': 'The change in revenue is not the change in profit: variable costs also change with the volume.',
+    'New volume × (new price − variable cost) − old volume × old price': 'Old profit is the margin per unit, not the price: use (old price − variable cost) for the old volume.',
+    'Old volume × (new price − variable cost) − old volume × (old price − variable cost)': 'This keeps the volume at the old level: the volume has fallen.',
+    'New cups × profit per new cup': 'Some of those buyers would have bought a regular latte anyway: subtract their lost profit.',
+    'New cups × (profit per new cup − profit per regular cup)': 'The cannibalised share only: not all buyers would have bought a regular latte.',
+    'New cups × (1 − cannibalised share) × profit per new cup': 'The cannibalised buyers still cost the profit of the regular latte they stop buying.',
+    'New cups × cannibalised share × (profit per new cup − profit per regular cup)': 'This counts the net gain on the cannibalised buyers only and drops the gain on the genuinely new ones.'
+  };
+  function D(text, error, why) {
+    var w = why || WHY[text] || WHY[String(text).replace(/ − campaign cost$/, '')] || '';
+    return { text: text, error: error || 'setup', why: w };
+  }
   function variantFor(rng, L, table) { return pick(rng, table[L]); }
 
   // ---- 1. breakeven volume -------------------------------------------------------------------
@@ -209,7 +357,7 @@
     } else if (v === 'weekly') {
       var s3 = pick(rng, [10, 20, 25, 30, 40]), cups = pick(rng, [1, 2, 3, 4, 5]), pr = pick(rng, [2.5, 3, 3.5, 4]);
       params = { variant: v, people: P, share: s3, per_week: cups, price: pr };
-      prompt = 'A country has ' + big(P) + ' people. ' + p(s3) + ' of them buy coffee at a café, on average ' + cups + ' cup' + (cups > 1 ? 's' : '') + ' a week at ' + eur(pr, 1) + ' a cup. How big is the café-coffee market per year (in €)? Use 52 weeks.';
+      prompt = 'A country has ' + big(P) + ' people. ' + p(s3) + ' of them buy coffee at a café, on average ' + cups + ' cup' + (cups > 1 ? 's' : '') + ' a week at ' + eur(pr, 1) + ' a cup. How big is the café-coffee market per year (in €)?';
       correct = 'People × share buying × cups per week × 52 × price';
       ds = [D('People × share buying × cups per week × price', 'scale'), D('People × share buying × cups per week × 12 × price', 'scale'), D('People × cups per week × 52 × price', 'misread'), D('People × share buying × 52 × price', 'misread')];
       ans = P * s3 / 100 * cups * 52 * pr;
@@ -328,7 +476,7 @@
       correct = 'Members × churn rate';
       ds = [D('Members ÷ churn rate'), D('Members × (1 − churn rate)'), D('Members × churn rate × 12', 'scale'), D('Members ÷ (1 − churn rate)')];
       ans = B * c / 100; unit = 'members'; hint = 'members per year';
-      steps = ['Lost per year = ' + n(B) + ' × ' + p(c) + ' = ' + n(ans) + ' members.', 'To stay flat it must win the same number: ' + n(ans) + ' a year.'];
+      steps = ['Lost per year = ' + n(B) + ' × ' + p(c) + ' = ' + n(ans) + ' members.', 'To stay flat it must win the same number: ' + n(ans) + ' new members a year.'];
     } else if (v === 'replace') {
       var I = ri(rng, 2, 9) * pow10(ri(rng, 5, 6)), life = pick(rng, [4, 5, 8, 10]);
       params = { variant: v, installed: I, life: life };
@@ -336,7 +484,7 @@
       correct = 'E-bikes in use ÷ average lifetime in years';
       ds = [D('E-bikes in use × average lifetime'), D('E-bikes in use ÷ (lifetime × 12)', 'scale'), D('E-bikes in use × (1 − 1 ÷ lifetime)'), D('Average lifetime ÷ e-bikes in use')];
       ans = I / life; unit = 'e-bikes'; hint = 'per year';
-      steps = ['Each year about 1/' + life + ' of the bikes wear out.', 'Replacement sales = ' + big(I) + ' ÷ ' + life + ' = ' + big(ans) + ' a year.'];
+      steps = ['Each year about 1/' + life + ' of the bikes wear out.', 'Replacement sales = ' + big(I) + ' e-bikes ÷ ' + life + ' years = ' + big(ans) + ' e-bikes a year.'];
     } else if (v === 'grow') {
       var B2 = ri(rng, 11, 99) * pow10(ri(rng, 3, 5)), c2 = pick(rng, [8, 10, 12, 15, 20, 25]), g = pick(rng, [5, 10, 15, 20]);
       params = { variant: v, base: B2, churn: c2, growth: g };
@@ -535,22 +683,77 @@
     };
   }
 
+  // ---- 12-14. multi-step chains (L1-3 clean, L4-5 semi-awkward; built backwards from a clean answer) ----------------
+  function fm(x) { return C.money(x, 'en', 'abbr', 1e3).replace('M', 'm'); }
+  function chainPayback(rng, L) {
+    var semi = L >= 4, m = pick(rng, semi ? [0.15, 0.35, 0.45, 0.25, 0.75] : [0.1, 0.2, 0.25, 0.5]), pr = clean(m + pick(rng, [0.4, 0.6, 0.8, 1.2, 1.5])), vc = clean(pr - m);
+    var U = pick(rng, semi ? [12, 14, 16, 18, 22, 24, 32] : [2, 4, 5, 8, 10, 20, 40]) * 1e6, y = pick(rng, semi ? [1.5, 2.5, 3.5, 4] : [2, 3, 4, 5]);
+    var profit = clean(U * m), I = clean(profit * y), ans = y;
+    var prompt = 'A snack brand will invest ' + fm(I) + ' in a new line. Each pack sells for ' + C.money(pr, 'en', 'word') + ' and costs ' + C.money(vc, 'en', 'word') + ' to make. It expects to sell ' + C.scaled(U, 'en', 'word') + ' packs a year. Payback period in years?';
+    var correct = 'Investment ÷ (packs × (price − cost per pack))';
+    var ds = [D('Investment ÷ (packs × price)', 'misread', 'It uses revenue, but payback runs on profit per pack: price − cost.'),
+      D('Investment ÷ (price − cost per pack)', 'scale', 'This is the number of packs you need to sell, not the years: it forgets the yearly volume.'),
+      D('Investment ÷ packs', 'misread', 'This ignores the profit per pack, so it says how much to recover per pack, not how long it takes.'),
+      D('Investment × packs × (price − cost per pack)', 'setup', 'Multiplying makes a huge number: payback divides the investment by the yearly profit.')];
+    return {
+      params: { variant: 'chain_payback', investment: I, units: U, price: pr, cost: vc }, prompt: prompt, answer: ans, unit: 'years', unit_hint: 'in years', tags: TAGS,
+      setup: C.setupOptions(rng, correct, ds),
+      solution: ['Profit per pack = ' + C.money(pr, 'en', 'word') + ' − ' + C.money(vc, 'en', 'word') + ' = ' + C.money(m, 'en', 'word') + '.',
+        'Profit per year = ' + C.scaled(U, 'en', 'word') + ' packs × ' + C.money(m, 'en', 'word') + ' = ' + (Number.isInteger(clean(1 / m)) ? C.scaled(U, 'en', 'word') + ' ÷ ' + n(clean(1 / m)) + ' = ' : (function () { var a = Math.floor(m * 10) / 10, b = clean(m - a); return U / 1e6 + 'm × ' + n(a) + ' + ' + U / 1e6 + 'm × ' + n(b) + ' = ' + fm(clean(U * a)) + ' + ' + fm(clean(U * b)) + ' = '; })()) + fm(profit) + '.',
+        'Payback = ' + fm(I) + ' ÷ ' + fm(profit) + ' = ' + n(ans) + ' years.'],
+      sowhat: 'The line earns ' + fm(profit) + ' a year and cost ' + fm(I) + ', so it is paid back after ' + n(ans) + ' years; every year after that is profit on the same ' + fm(I) + '.'
+    };
+  }
+  function chainBreakevenShare(rng, L) {
+    var semi = L >= 4, m = pick(rng, semi ? [0.15, 0.35, 0.45, 0.25] : [0.1, 0.2, 0.25, 0.5]), s = pick(rng, semi ? [12.5, 7.5, 2.5, 15, 8] : [5, 10, 12.5, 20, 25]);
+    var BE = pick(rng, semi ? [12, 14, 16, 24, 36, 48] : [10, 20, 40, 50, 100, 200]) * 1e6, F = clean(BE * m), M = clean(BE * 100 / s);
+    var prompt = 'A new snack has fixed costs of ' + fm(F) + ' a year and earns ' + C.money(m, 'en', 'word') + ' profit on each pack (before fixed costs). The whole market sells ' + C.scaled(M, 'en', 'word') + ' packs a year. What market share is needed just to break even?';
+    var correct = '(Fixed costs ÷ profit per pack) ÷ market volume';
+    var ds = [D('Fixed costs ÷ market volume', 'misread', 'It skips the profit per pack, so it never turns euros into packs.'),
+      D('(Fixed costs × profit per pack) ÷ market volume', 'setup', 'Multiplying euros by euros-per-pack does not give packs: to get packs, divide.'),
+      D('Profit per pack ÷ market volume', 'misread', 'It forgets the fixed costs, which are what the packs have to pay for.'),
+      D('Fixed costs ÷ profit per pack', 'scale', 'That is the breakeven volume in packs, not a share: it still has to be divided by the market volume.')];
+    return {
+      params: { variant: 'chain_breakeven_share', fixed: F, margin: m, market: M }, prompt: prompt, answer: s, unit: '%', unit_hint: 'in %', tags: TAGS, setup: C.setupOptions(rng, correct, ds),
+      solution: ['Breakeven packs = fixed costs ÷ profit per pack = ' + fm(F) + ' ÷ ' + C.money(m, 'en', 'word') + (Number.isInteger(clean(1 / m)) ? ' = ' + fm(F) + ' × ' + n(clean(1 / m)) + ' = ' : ' = ' + n(clean(F / 1e6 * 100)) + 'm ÷ ' + n(clean(m * 100)) + ' (shift two zeros) = ') + C.scaled(BE, 'en', 'word') + ' packs.',
+        'Share = ' + C.scaled(BE, 'en', 'word') + ' ÷ ' + C.scaled(M, 'en', 'word') + ' = ' + n(s, 1) + '%.'],
+      sowhat: 'To cover ' + fm(F) + ' of fixed costs the brand must sell ' + C.scaled(BE, 'en', 'word') + ' packs, which is ' + n(s, 1) + '% of a ' + C.scaled(M, 'en', 'word') + '-pack market; the question is whether a new brand can win that much.'
+    };
+  }
+  function chainFunnel(rng, L) {
+    var semi = L >= 4, P = pick(rng, semi ? [24, 32, 48, 64, 72] : [20, 40, 50, 60, 80, 100]) * 1e6, seg = pick(rng, semi ? [12.5, 37.5, 62.5, 15] : [10, 20, 25, 50]), ad = pick(rng, semi ? [12.5, 15, 25, 35] : [10, 20, 25, 50]), price = pick(rng, semi ? [24, 36, 48, 60] : [10, 20, 40, 50]);
+    var seg_n = clean(P * seg / 100), users = clean(seg_n * ad / 100), ans = clean(users * price);
+    var prompt = 'A country has ' + C.scaled(P, 'en', 'word') + ' people. ' + p(seg) + ' of them are in the target age group, ' + p(ad) + ' of those would use a fitness app, paying ' + C.money(price, 'en', 'word') + ' a year. Yearly revenue if all of them subscribe (in €)?';
+    var correct = 'People × target-group share × usage share × price';
+    var ds = [D('People × usage share × price', 'misread', 'It skips the target-group step, so it counts people who are not in the segment.'),
+      D('People × target-group share × price', 'misread', 'It skips the usage step: not everyone in the segment would use the app.'),
+      D('People × target-group share × usage share', 'misread', 'This is the number of users, not revenue: it has no price in it.'),
+      D('People × (target-group share + usage share) × price', 'setup', 'Shares multiply down a funnel; adding them double counts people.')];
+    return {
+      params: { variant: 'chain_funnel', people: P, seg: seg, adopt: ad, price: price }, prompt: prompt, answer: ans, unit: '€', unit_hint: 'type e.g. 120m', tags: TAGS, setup: C.setupOptions(rng, correct, ds),
+      solution: ['Target group = ' + C.scaled(P, 'en', 'word') + ' × ' + p(seg) + ' = ' + C.scaled(seg_n, 'en', 'word') + ' people.', 'Users = ' + C.scaled(seg_n, 'en', 'word') + ' × ' + p(ad) + ' = ' + C.scaled(users, 'en', 'word') + ' users.', 'Revenue = ' + C.scaled(users, 'en', 'word') + ' users × ' + C.money(price, 'en', 'word') + ' = ' + fm(ans) + ' a year.'],
+      sowhat: 'Of ' + C.scaled(P, 'en', 'word') + ' people only ' + C.scaled(users, 'en', 'word') + ' are users, worth ' + fm(ans) + ' a year: each step of the funnel (target group, usage) cuts the prize, which is why the shares matter more than the headline population.'
+    };
+  }
+
   var GEN = {
-    breakeven: breakeven, payback: payback, margin: margin, market_sizing: marketSizing, market_share: marketShare,
+    chain_payback: chainPayback, chain_breakeven_share: chainBreakevenShare, chain_funnel: chainFunnel, breakeven: breakeven, payback: payback, margin: margin, market_sizing: marketSizing, market_share: marketShare,
     cannibalisation: cannibal, churn: churn, capacity: capacity, perpetuity: perpetuity, cost_per_unit: costPerUnit,
     price_volume: priceVolume
   };
   /* What changes per level, in plain words (shown in the Levels view; checked against the code by tests). */
   var LEVEL_NOTES = [
-    'One-step business formulas with round inputs: breakeven (sales needed before the fixed cost is paid back), payback, margin, market sizing, share, churn, capacity, perpetuity, cost per unit.',
-    'Two-digit inputs. Adds cannibalisation (a new product steals sales from your own old one, so the gain is smaller than it looks) and price-versus-volume effects.',
-    'Bigger volumes (tens or hundreds of thousands of units) and prices in steps of 5, so the numbers stop being tidy.',
-    'Tens of thousands of units with variable cost as a share of price and fixed costs added on; euro amounts shown the way slides show them (€m).',
-    'Extra twists: a profit target on top of breakeven, monthly fixed costs against a yearly answer, variable cost as a percentage. More steps, so more places to slip.'
+    'Interview level: one-step business formulas with clean numbers that come out exact (breakeven, payback, margin, market sizing, share, churn, capacity, perpetuity, cost per unit), plus small per-pack margins like €0.25.',
+    'Interview level: adds cannibalisation (a new product steals sales from your own old one), price-versus-volume effects, and short chains (payback, breakeven volume to market share, population to segment to users to revenue).',
+    'Interview level: bigger volumes, fractions and percentages inside the steps, and longer chains. Still clean numbers with exact answers; the difficulty is zeros, decimals and units.',
+    'Beyond typical interview level (deliberate overtraining, never blocks a gate): semi-awkward numbers (e.g. €0.35 margins, 12.5% shares) that need a split, a known fraction or a zero shift; the worked solution shows how.',
+    'Beyond typical interview level (deliberate overtraining, never blocks a gate): extra twists such as a profit target on top of breakeven or monthly fixed costs, with semi-awkward numbers and more steps.'
   ];
   function kindsFor(level) {
     var k = ['breakeven', 'payback', 'margin', 'market_sizing', 'market_share', 'churn', 'capacity', 'perpetuity', 'cost_per_unit'];
     if (level >= 2) { k = k.concat(['cannibalisation', 'price_volume']); }
+    k = k.concat(['chain_payback', 'chain_breakeven_share', 'chain_funnel']);
+    if (level >= 3) { k = k.concat(['chain_payback', 'chain_breakeven_share', 'chain_funnel']); }
     return k;
   }
   return {
