@@ -1,0 +1,452 @@
+/* Case Gym module H (Foundations) UI: multiple choice, flashcards and the openings ladder (Spot, Choose, Complete).
+ * Zero tokens, no network. Reads GymGen.foundations (generated bank) and GymGen.foundcore (schedule + ladder logic).
+ * Results go out as gym-summary records through the host app (GymApp.hooks), so they sync like every other module. */
+(function () {
+  'use strict';
+  var G = window.GymGen || {}, D = G.foundations, K = G.foundcore;
+  var host = null, st = null;   // host hooks, run state
+  var SESSION_N = { review: 15, cards: 15, spot: 8, choose: 8, complete: 5, type: 10, buckets: 6, subs: 8, start: 6 };
+  var MENU_TITLE = { type: 'Type', buckets: 'Buckets', subs: 'Sub-buckets', start: 'Start', produce: 'Produce' };
+  var MENU_HELP = {
+    type: 'Read a short prompt and tap the case type.',
+    buckets: 'Tick the buckets that fit this client; leave out the ones that do not.',
+    subs: 'One bucket: pick the best sub-buckets for this client.',
+    start: 'Pick the hypothesis, then the bucket you start with.',
+    produce: 'The full opening, out loud at home: /drill structure opening in Claude Code (typed when away).'
+  };
+  var TYPES = [['profit', 'Profit fell'], ['growth', 'Grow / enter / launch'], ['invest', 'Invest / acquire'], ['price', 'Pricing'], ['operations', 'Operations'], ['impact', 'Public / social impact']];
+  var TYPE_Q = { profit: 'What could have caused this?', growth: 'What must be true for this to work?', invest: 'What must be true for it to be worth the money?',
+    price: 'What range is possible, and where should we be?', operations: 'Where in the process is the problem?', impact: 'What outcome do we want, and what stops it?' };
+  function isMenu(m) { return /^(type|buckets|subs|start)$/.test(m); }
+  function isLadder(m) { return /^(spot|choose|complete|type|buckets|subs|start)$/.test(m); }
+  function modFor(m) { return (isMenu(m) ? 'menu-' : 'ladder-') + m; }
+  function titleOf(m) { return isMenu(m) ? MENU_TITLE[m] : LADDER_TITLE[m]; }
+  var LADDER_TITLE = { spot: 'Spot', choose: 'Choose', complete: 'Complete', produce: 'Produce' };
+  var LADDER_HELP = {
+    spot: 'Read one line of a candidate opening and tap which move it is.',
+    choose: 'Two openings for the same prompt. Tap the better one, then see why.',
+    complete: 'Areas are given. Pick the hypothesis and the start, then type one sentence.',
+    produce: 'The full opening, out loud, at home: /drill structure opening in Claude Code (typed when away).'
+  };
+  var MOVES = [['recap', 'Recap'], ['clarify', 'Clarifying question'], ['time', 'Ask for time'], ['area', 'Areas (structure)'], ['hypothesis', 'Hypothesis'], ['data', 'Data request / start']];
+  var MOVE_LABEL = {};
+  MOVES.forEach(function (m) { MOVE_LABEL[m[0]] = m[1]; });
+  var TOPIC_LABEL = { format: 'Case format', table: 'Research-project table', blocks: 'Building blocks', numbers: 'Small numbers', moves: 'Opening moves', clarify: 'Clarifying questions',
+    types: 'Case types', tailor: 'Tailored trees', after: 'After the opening', stuck: 'When stuck', glossary: 'Glossary' };
+
+  function $(id) { return document.getElementById(id); }
+  function el(tag, cls, text) { return host.el(tag, cls, text); }
+  function clear(n) { while (n.firstChild) { n.removeChild(n.firstChild); } }
+  function btn(text, cls, fn) { var b = el('button', cls, text); b.type = 'button'; if (fn) { b.onclick = fn; } return b; }
+  function shuffle(a, rng) { a = a.slice(); for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(rng() * (i + 1)), t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
+  function rngNew() { return host.rng(); }
+  function ready() { return !!(D && K && D.items && D.items.length); }
+  function history() { return host.history(); }
+  function itemById(id) { for (var i = 0; i < D.items.length; i++) { if (D.items[i].id === id) { return D.items[i]; } } return null; }
+
+  // ---- home card -----------------------------------------------------------------------------------
+  function renderCard() {
+    var box = $('found-card');
+    if (!box) { return; }
+    clear(box);
+    if (!ready()) { box.hidden = true; return; }
+    box.hidden = false;
+    var h = history(), ids = D.items.map(function (x) { return x.id; });
+    var sm = K.summary(ids, K.replay(h), host.today()), lad = K.ladder(h), acc = K.lastAccuracy(h);
+    var head = el('div', 'module-head');
+    head.appendChild(el('strong', null, 'H. Foundations'));
+    box.appendChild(head);
+    box.appendChild(el('p', 'muted small', 'The map before the details: questions first, then gradual production. Spaced review: misses come back in the session and after 1, 3 and 7 days.'));
+    box.appendChild(el('p', 'found-due', 'Due today: ' + sm.due + ' · New: ' + sm.fresh + ' · Mastered: ' + sm.mastered + '/' + sm.total +
+      (acc !== null ? ' · Last session: ' + Math.round(acc * 100) + '%' : '')));
+    var row = el('div', 'found-row');
+    row.appendChild(btn(sm.due ? 'Review (' + sm.due + ' due)' : 'Start review', 'primary', function () { start('review'); }));
+    row.appendChild(btn('Flashcards', null, function () { start('cards'); }));
+    box.appendChild(row);
+    ladderBlock(box, 'Openings ladder', lad, LADDER_TITLE, LADDER_HELP, 'complete');
+    if (D.menu && D.menu.length) { ladderBlock(box, 'Menu ladder (which buckets for which case)', K.menuLadder(h), MENU_TITLE, MENU_HELP, 'start'); }
+  }
+  function ladderBlock(box, title, lad, titles, help, dropTo) {
+    box.appendChild(el('p', 'step', title + ' · now: ' + titles[lad.current]));
+    var lr = el('div', 'found-row ladder-row');
+    lad.levels.forEach(function (lv, i) {
+      var b = btn((lv.open ? '' : '🔒 ') + titles[lv.name], lv.name === lad.current ? 'primary' : null, function () { if (lv.name === 'produce') { alertInline(help.produce); } else { start(lv.name); } });
+      if (!lv.open) { b.disabled = true; b.title = 'Unlocks after 2 sessions at 85% or more in ' + titles[lad.levels[i - 1].name]; }
+      lr.appendChild(b);
+    });
+    box.appendChild(lr);
+    var last = lad.levels.filter(function (l) { return l.sessions > 0 && l.name !== 'produce'; }).map(function (l) { return titles[l.name] + ' ' + Math.round(l.last * 100) + '%'; });
+    box.appendChild(el('p', 'muted small', last.length ? 'Last sessions: ' + last.join(' · ') + '. Each level unlocks after 2 sessions at 85% or more.' : 'Each level unlocks after 2 sessions at 85% or more.'));
+    box.appendChild(btn('Stuck? Drop one level', 'quiet', function () { stuckNow(lad.current === 'produce' ? dropTo : lad.current); }));
+  }
+  function alertInline(msg) { var box = $('found-card'), p = box.querySelector('.found-note'); if (!p) { p = el('p', 'found-note verdict'); box.appendChild(p); } p.textContent = msg; }
+  function stuckNow(level) {
+    var rec = { id: host.newId(modFor(level)), date: host.today(), module: modFor(level), items: 0, correct: 0, seconds: 0, notes: 'stuck', results: [], source: 'pocket' };
+    host.persist(rec, function () { renderCard(); alertInline('Dropped one level. Rebuild it: now at ' + (isMenu(level) ? MENU_TITLE[K.menuLadder(history()).current] : LADDER_TITLE[K.ladder(history()).current]) + '.'); });
+  }
+
+  // ---- sessions ------------------------------------------------------------------------------------
+  function start(mode) {
+    if (!ready()) { return; }
+    var rng = rngNew(), h = history(), today = host.today(), ids = D.items.map(function (x) { return x.id; });
+    st = { mode: mode, results: [], idx: 0, t0: Date.now(), tItem: Date.now(), queue: [], answered: false, lad0: isMenu(mode) ? K.menuLadder(h) : K.ladder(h), sm0: K.summary(ids, K.replay(h), today), flagged: {} };
+    if (mode === 'review' || mode === 'cards') {
+      var q = K.queue(ids, K.replay(h), today), n = SESSION_N[mode];
+      var pickIds = q.due.slice(0, n);
+      if (pickIds.length < n) { pickIds = pickIds.concat(q.fresh.slice(0, n - pickIds.length)); }
+      if (pickIds.length < n) {   // nothing due and nothing new: practise the shakiest ones
+        var seen = K.replay(h), rest = ids.filter(function (i) { return pickIds.indexOf(i) < 0; });
+        rest.sort(function (a, b) { return (seen[a] ? seen[a].streak : 0) - (seen[b] ? seen[b].streak : 0); });
+        pickIds = pickIds.concat(rest.slice(0, n - pickIds.length));
+      }
+      st.queue = pickIds.map(function (id) { return { id: id, retry: false }; });
+    } else if (mode === 'spot') {
+      var lines = [];
+      D.ladder.spot.forEach(function (t) { t.lines.forEach(function (ln, i) { lines.push({ t: t, i: i }); }); });
+      st.queue = shuffle(lines, rng).slice(0, SESSION_N.spot).map(function (x) { return { spot: x }; });
+    } else if (mode === 'choose') {
+      st.queue = shuffle(D.ladder.choose, rng).slice(0, SESSION_N.choose).map(function (x) { return { choose: x, flip: rng() < 0.5 }; });
+    } else if (isMenu(mode)) {
+      st.queue = shuffle(D.menu, rng).slice(0, SESSION_N[mode]).map(function (x) { return { menu: x, part: 'h' }; });
+    } else {
+      st.queue = shuffle(D.ladder.complete, rng).slice(0, SESSION_N.complete).map(function (x) { return { complete: x, part: 'h' }; });
+    }
+    if (!st.queue.length) { return; }
+    document.body.classList.add('found-open');
+    $('view-found').hidden = false;
+    $('view-home').hidden = true;
+    render();
+  }
+  function total() { return (st.mode === 'complete' || st.mode === 'start') ? st.queue.length * 2 : st.queue.length; }
+  function scored() { return st.results.filter(function (r) { return !r.retry; }); }
+
+  function frame(title) {
+    var v = $('view-found');
+    clear(v);
+    var bar = el('div', 'found-bar');
+    bar.appendChild(btn('✕', 'quiet found-end', function () { endSession(true); }));
+    bar.appendChild(el('span', 'found-prog', title));
+    if (st && isLadder(st.mode)) { bar.appendChild(btn('Stuck', 'quiet found-stuck', function () { var m = st.mode; closeView(); stuckNow(m); })); }
+    v.appendChild(bar);
+    var mid = el('div', 'found-mid'), foot = el('div', 'found-foot');
+    v.appendChild(mid);
+    v.appendChild(foot);
+    return { mid: mid, foot: foot };
+  }
+  function render() {
+    if (!st) { return; }
+    st.answered = false;
+    st.tItem = Date.now();
+    if (st.idx >= st.queue.length) { return endSession(false); }
+    var cur = st.queue[st.idx];
+    if (st.mode === 'review') { renderMc(cur); } else if (st.mode === 'cards') { renderCardFace(cur); } else if (st.mode === 'spot') { renderSpot(cur); } else if (st.mode === 'choose') { renderChoose(cur); } else if (st.mode === 'type') { renderType(cur); } else if (st.mode === 'buckets') { renderPick(cur, 'b'); } else if (st.mode === 'subs') { renderPick(cur, 's'); } else if (st.mode === 'start') { renderStart(cur); } else { renderComplete(cur); }
+  }
+  function progressText() {
+    var n = scored().length + 1, t = st.mode === 'review' || st.mode === 'cards' ? st.queue.filter(function (q) { return !q.retry; }).length : total();
+    return Math.min(n, t) + ' / ' + t + ' · ' + (st.mode === 'review' ? 'Review' : st.mode === 'cards' ? 'Flashcards' : titleOf(st.mode));
+  }
+  function nextBtn(foot, label) {
+    var b = btn(label || 'Next', 'big found-next', function () { st.idx += 1; render(); });
+    foot.appendChild(b);
+    return b;
+  }
+  function record(id, ok, extra) {
+    var o = { id: id, ok: ok, s: Math.round((Date.now() - st.tItem) / 100) / 10 };
+    if (extra) { for (var k in extra) { if (Object.prototype.hasOwnProperty.call(extra, k)) { o[k] = extra[k]; } } }
+    st.results.push(o);
+    return o;
+  }
+
+  // ---- multiple choice (review) --------------------------------------------------------------------
+  function renderMc(cur) {
+    var it = itemById(cur.id), f = frame(progressText()), rng = rngNew();
+    f.mid.appendChild(el('p', 'found-topic muted small', (TOPIC_LABEL[it.topic] || it.topic) + (it.lang === 'nl' ? ' · NL' : '') + (cur.retry ? ' · second try' : '')));
+    f.mid.appendChild(el('p', 'found-q', it.q));
+    var order = shuffle([0, 1, 2, 3], rng), list = el('div', 'found-opts');
+    order.forEach(function (oi, pos) {
+      var b = btn(String.fromCharCode(65 + pos) + '. ' + it.options[oi], 'found-opt', function () {
+        if (st.answered) { return; }
+        st.answered = true;
+        var ok = oi === it.answer;
+        record(it.id, ok, cur.retry ? { retry: true } : null);
+        Array.prototype.forEach.call(list.children, function (c, p) { c.disabled = true; if (order[p] === it.answer) { c.classList.add('right'); } else if (c === b) { c.classList.add('wrong'); } });
+        explain(f, ok, it.why, it.cite, !ok && it.why_wrong && it.why_wrong[oi] ? ['Your pick: ' + it.why_wrong[oi]] : null);
+        if (!ok && !cur.retry) { var at = Math.min(st.queue.length, st.idx + 4); st.queue.splice(at, 0, { id: it.id, retry: true }); }
+        nextBtn(f.foot);
+      });
+      list.appendChild(b);
+    });
+    f.mid.appendChild(list);
+  }
+  function explain(f, ok, why, cite, notes) {
+    var box = el('div', 'found-explain ' + (ok ? 'good' : 'bad'));
+    box.appendChild(el('p', 'verdict ' + (ok ? 'good' : 'bad'), ok ? 'Correct' : 'Not quite'));
+    box.appendChild(el('p', null, why));
+    (notes || []).forEach(function (n) { if (n) { box.appendChild(el('p', 'found-miss', n)); } });
+    if (cite) { box.appendChild(el('p', 'muted small', /^Playbook/.test(cite) ? cite : 'Primer: ' + cite)); }
+    f.mid.appendChild(box);
+    box.scrollIntoView && box.scrollIntoView({ block: 'nearest' });
+  }
+
+  // ---- flashcards (self-graded over the same bank) -------------------------------------------------
+  function renderCardFace(cur) {
+    var it = itemById(cur.id), f = frame(progressText());
+    var front = it.card ? it.card.front : it.q, back = it.card ? it.card.back : (it.options[it.answer] + ' ' + it.why);
+    f.mid.appendChild(el('p', 'found-topic muted small', (TOPIC_LABEL[it.topic] || it.topic) + (it.lang === 'nl' ? ' · NL' : '')));
+    f.mid.appendChild(el('p', 'found-q', front));
+    var backBox = el('div', 'found-explain'); backBox.hidden = true;
+    backBox.appendChild(el('p', null, back));
+    if (it.cite) { backBox.appendChild(el('p', 'muted small', 'Primer: ' + it.cite)); }
+    f.mid.appendChild(backBox);
+    var show = btn('Show answer', 'big found-next', function () {
+      backBox.hidden = false; clear(f.foot);
+      var row = el('div', 'found-row two');
+      row.appendChild(btn('Missed it', 'big bad-btn', function () { record(it.id, false, cur.retry ? { retry: true, self: true } : { self: true }); if (!cur.retry) { st.queue.splice(Math.min(st.queue.length, st.idx + 4), 0, { id: it.id, retry: true }); } st.idx += 1; render(); }));
+      row.appendChild(btn('Got it', 'big good-btn', function () { record(it.id, true, cur.retry ? { retry: true, self: true } : { self: true }); st.idx += 1; render(); }));
+      f.foot.appendChild(row);
+    });
+    f.foot.appendChild(show);
+  }
+
+  // ---- ladder: Spot --------------------------------------------------------------------------------
+  function renderSpot(cur) {
+    var t = cur.spot.t, line = t.lines[cur.spot.i], f = frame(progressText());
+    f.mid.appendChild(el('p', 'found-topic muted small', 'Prompt: ' + t.prompt));
+    f.mid.appendChild(el('p', 'found-q found-line', '“' + line.text + '”'));
+    f.mid.appendChild(el('p', 'muted small', 'Which move is this line?'));
+    var grid = el('div', 'found-moves');
+    MOVES.forEach(function (m) {
+      var b = btn(m[1], 'found-opt', function () {
+        if (st.answered) { return; }
+        st.answered = true;
+        var ok = m[0] === line.move;
+        record(t.id + '#' + cur.spot.i, ok);
+        Array.prototype.forEach.call(grid.children, function (c, p) { c.disabled = true; if (MOVES[p][0] === line.move) { c.classList.add('right'); } else if (c === b) { c.classList.add('wrong'); } });
+        explain(f, ok, 'This is the ' + MOVE_LABEL[line.move].toLowerCase() + '. ' + ((t.why && t.why[String(cur.spot.i)]) || ''), 'Primer §3');
+        nextBtn(f.foot);
+      });
+      grid.appendChild(b);
+    });
+    f.mid.appendChild(grid);
+  }
+
+  // ---- ladder: Choose ------------------------------------------------------------------------------
+  function renderChoose(cur) {
+    var c = cur.choose, f = frame(progressText());
+    var first = cur.flip ? 'b' : 'a', second = cur.flip ? 'a' : 'b';
+    f.mid.appendChild(el('p', 'found-topic muted small', 'Prompt: ' + c.prompt));
+    f.mid.appendChild(el('p', 'muted small', 'Which opening is better?'));
+    var wrap = el('div', 'found-opts');
+    [first, second].forEach(function (k, pos) {
+      var b = btn((pos ? 'B. ' : 'A. ') + c[k], 'found-opt found-long', function () {
+        if (st.answered) { return; }
+        st.answered = true;
+        var ok = k === c.better;
+        record(c.id, ok);
+        Array.prototype.forEach.call(wrap.children, function (n, p) { n.disabled = true; if ([first, second][p] === c.better) { n.classList.add('right'); } else if (n === b) { n.classList.add('wrong'); } });
+        explain(f, ok, 'Better: ' + (c.better === first ? 'A' : 'B') + '. ' + c.why, 'Primer §3 and §5');
+        nextBtn(f.foot);
+      });
+      wrap.appendChild(b);
+    });
+    f.mid.appendChild(wrap);
+  }
+
+  // ---- menu ladder: Type, Buckets, Sub-buckets, Start ------------------------------------------------
+  function renderType(cur) {
+    var m = cur.menu, f = frame(progressText());
+    f.mid.appendChild(el('p', 'found-topic muted small', 'Which case type is this?'));
+    f.mid.appendChild(el('p', 'found-prompt', m.prompt));
+    var grid = el('div', 'found-opts found-moves');
+    TYPES.forEach(function (t) {
+      var b = btn(t[1], 'found-opt', function () {
+        if (st.answered) { return; }
+        st.answered = true;
+        var ok = t[0] === m.type;
+        record(m.id + ':t', ok);
+        Array.prototype.forEach.call(grid.children, function (c, p) { c.disabled = true; if (TYPES[p][0] === m.type) { c.classList.add('right'); } else if (c === b) { c.classList.add('wrong'); } });
+        explain(f, ok, 'Ask yourself: ' + TYPE_Q[m.type], 'Playbook: ' + TYPES.filter(function (x) { return x[0] === m.type; })[0][1]);
+        nextBtn(f.foot, st.idx >= st.queue.length - 1 ? 'Finish' : 'Next');
+      });
+      grid.appendChild(b);
+    });
+    f.mid.appendChild(grid);
+  }
+  function renderPick(cur, kind) {   // 'b' = tick the buckets, 's' = pick the sub-buckets of one bucket
+    var m = cur.menu, f = frame(progressText()), labels, right, need, why, ww;
+    if (kind === 'b') { ww = function (i) { return i >= 4 ? (m.buckets_why_wrong || [])[i - 4] : ''; }; labels = m.buckets.right.concat(m.buckets.wrong); right = m.buckets.right.map(function (_, i) { return i; }); why = m.buckets_why; need = 'Tick every bucket that fits; leave out the rest.'; }
+    else { ww = function (i) { return (m.sub.why_wrong || [])[i]; }; labels = m.sub.options; right = m.sub.best; why = m.sub.why; need = 'Pick the ' + right.length + ' best sub-buckets for this client.'; }
+    f.mid.appendChild(el('p', 'found-prompt', m.prompt));
+    f.mid.appendChild(el('p', 'step', kind === 'b' ? need : 'Bucket: ' + m.sub.bucket + '. ' + need));
+    var order = shuffle(labels.map(function (_, i) { return i; }), rngNew()), list = el('div', 'found-opts'), chosen = {};
+    order.forEach(function (oi) {
+      var b = btn(labels[oi], 'found-opt', function () {
+        if (st.answered) { return; }
+        if (chosen[oi]) { delete chosen[oi]; b.classList.remove('sel'); b.setAttribute('aria-pressed', 'false'); } else { chosen[oi] = true; b.classList.add('sel'); b.setAttribute('aria-pressed', 'true'); }
+      });
+      b.setAttribute('aria-pressed', 'false');
+      list.appendChild(b);
+    });
+    f.mid.appendChild(list);
+    f.foot.appendChild(btn('Check', 'big found-next', function () {
+      if (st.answered) { return; }
+      st.answered = true;
+      var ok = right.length === Object.keys(chosen).length && right.every(function (i) { return chosen[i]; });
+      record(m.id + ':' + kind, ok);
+      Array.prototype.forEach.call(list.children, function (n, p) {
+        n.disabled = true; n.classList.remove('sel');
+        var isRight = right.indexOf(order[p]) >= 0;
+        if (isRight) { n.classList.add('right'); } else if (chosen[order[p]]) { n.classList.add('wrong'); }
+      });
+      clear(f.foot);
+      var notes = [];
+      Object.keys(chosen).forEach(function (k) { if (right.indexOf(+k) < 0 && ww(+k)) { notes.push(labels[+k] + ': ' + ww(+k)); } });
+      explain(f, ok, why, 'Playbook: ' + TYPES.filter(function (x) { return x[0] === m.type; })[0][1], notes);
+      nextBtn(f.foot, st.idx >= st.queue.length - 1 ? 'Finish' : 'Next');
+    }));
+  }
+  function renderStart(cur) {
+    var m = cur.menu, f = frame(progressText()), h = cur.part === 'h', S = m.start;
+    f.mid.appendChild(el('p', 'found-prompt', m.prompt));
+    f.mid.appendChild(el('p', 'step', h ? 'Pick the hypothesis' : 'Pick the bucket you start with'));
+    var opts = h ? S.hyp_options : S.start_options, right = h ? S.hyp_answer : S.start_answer, why = h ? S.hyp_why : S.start_why, wws = h ? S.hyp_why_wrong : S.start_why_wrong;
+    var order = shuffle(opts.map(function (_, i) { return i; }), rngNew()), list = el('div', 'found-opts');
+    order.forEach(function (oi, pos) {
+      var b = btn(String.fromCharCode(65 + pos) + '. ' + opts[oi], 'found-opt', function () {
+        if (st.answered) { return; }
+        st.answered = true;
+        var ok = oi === right;
+        record(m.id + ':' + cur.part, ok);
+        Array.prototype.forEach.call(list.children, function (n, p) { n.disabled = true; if (order[p] === right) { n.classList.add('right'); } else if (n === b) { n.classList.add('wrong'); } });
+        explain(f, ok, why, 'Playbook: ' + TYPES.filter(function (x) { return x[0] === m.type; })[0][1], !ok && wws && wws[oi] ? ['Your pick: ' + wws[oi]] : null);
+        var last = !h && st.idx >= st.queue.length - 1;
+        nextBtn(f.foot, h ? 'Next: the start' : (last ? 'Finish' : 'Next')).onclick = function () { if (h) { cur.part = 's'; } else { st.idx += 1; } render(); };
+      });
+      list.appendChild(b);
+    });
+    f.mid.appendChild(list);
+  }
+
+  // ---- ladder: Complete ----------------------------------------------------------------------------
+  function renderComplete(cur) {
+    var c = cur.complete, f = frame(progressText());
+    f.mid.appendChild(el('p', 'found-topic muted small', 'Prompt: ' + c.prompt));
+    f.mid.appendChild(el('p', 'found-areas', 'Areas given: ' + c.given_areas.join(' · ')));
+    var h = cur.part === 'h';
+    f.mid.appendChild(el('p', 'step', h ? 'Pick the hypothesis' : 'Pick where you start and the data you ask for'));
+    var opts = h ? c.hyp_options : c.start_options, right = h ? c.hyp_answer : c.start_answer, why = h ? c.hyp_why : c.start_why;
+    var order = shuffle(opts.map(function (_, i) { return i; }), rngNew()), list = el('div', 'found-opts');
+    order.forEach(function (oi, pos) {
+      var b = btn(String.fromCharCode(65 + pos) + '. ' + opts[oi], 'found-opt', function () {
+        if (st.answered) { return; }
+        st.answered = true;
+        var ok = oi === right;
+        record(c.id + ':' + cur.part, ok);
+        Array.prototype.forEach.call(list.children, function (n, p) { n.disabled = true; if (order[p] === right) { n.classList.add('right'); } else if (n === b) { n.classList.add('wrong'); } });
+        explain(f, ok, why, 'Primer §3 Move 6');
+        if (h) { nextBtn(f.foot, 'Next: the start').onclick = function () { cur.part = 's'; st.picked = true; render(); }; }
+        else { nextBtn(f.foot, 'Next: type one sentence').onclick = function () { typedStep(cur); }; }
+      });
+      list.appendChild(b);
+    });
+    f.mid.appendChild(list);
+  }
+  function typedStep(cur) {
+    var c = cur.complete, f = frame(progressText());
+    f.mid.appendChild(el('p', 'found-topic muted small', 'Prompt: ' + c.prompt));
+    f.mid.appendChild(el('p', 'step', 'Type one sentence: your hypothesis and where you start, in your own words.'));
+    var ta = el('textarea', 'found-ta');
+    ta.rows = 4; ta.setAttribute('aria-label', 'Your sentence'); ta.setAttribute('autocapitalize', 'sentences');
+    f.mid.appendChild(ta);
+    var model = el('div', 'found-explain'); model.hidden = true;
+    model.appendChild(el('p', 'muted small', 'A model opening (compare, do not copy):'));
+    model.appendChild(el('p', null, c.model));
+    f.mid.appendChild(model);
+    f.foot.appendChild(btn('Show the model', 'big found-next', function () {
+      model.hidden = false; clear(f.foot);
+      var typed = (ta.value || '').trim().slice(0, 300);
+      if (typed) { var last = st.results[st.results.length - 1]; last.typed = typed; }
+      f.foot.appendChild(btn(cur.part === 's' && st.idx >= st.queue.length - 1 ? 'Finish' : 'Next', 'big found-next', function () { st.idx += 1; render(); }));
+    }));
+  }
+
+  // ---- module E study cards (unscored): value, unit, source, one line of why --------------------------
+  function study(cards, done) {
+    var i = 0;
+    document.body.classList.add('found-open');
+    $('view-found').hidden = false;
+    $('view-home').hidden = true;
+    function finish(go) {
+      document.body.classList.remove('found-open');
+      $('view-found').hidden = true;
+      $('view-home').hidden = false;
+      if (go) { done(); } else { host.home(); }
+    }
+    function show() {
+      var f = frame('Study ' + (i + 1) + ' / ' + cards.length + ' · not scored'), c = cards[i];
+      f.mid.appendChild(el('p', 'found-topic muted small', 'Learn it now. You are quizzed on it from the next session.'));
+      f.mid.appendChild(el('p', 'found-prompt', c.title));
+      f.mid.appendChild(el('h2', null, c.value));
+      f.mid.appendChild(el('p', null, c.why));
+      f.mid.appendChild(el('p', 'muted small', 'Source: ' + c.source));
+      f.foot.appendChild(btn(i + 1 < cards.length ? 'Next card' : 'Done: start', 'big found-next', function () { i += 1; if (i < cards.length) { show(); } else { finish(true); } }));
+      var x = f.mid.parentNode.querySelector('.found-end');
+      if (x) { x.onclick = function () { finish(false); }; }
+    }
+    show();
+  }
+
+  // ---- end -----------------------------------------------------------------------------------------
+  function closeView() {
+    st = null;
+    document.body.classList.remove('found-open');
+    $('view-found').hidden = true;
+    $('view-home').hidden = false;
+    host.home();
+  }
+  function endSession(early) {
+    var s = st, res = s.results;
+    if (!res.length) { return closeView(); }
+    var real = res.filter(function (r) { return !r.retry; }), items = real.length, correct = real.filter(function (r) { return r.ok; }).length;
+    var secs = Math.round((Date.now() - s.t0) / 100) / 10;
+    var modName = s.mode === 'review' ? 'foundations' : s.mode === 'cards' ? 'foundations-cards' : modFor(s.mode);
+    var rec = { id: host.newId(modName), date: host.today(), module: modName, items: items, correct: correct, seconds: secs, accuracy: items ? Math.round(correct / items * 1000) / 1000 : 0,
+      results: res.map(function (r) { var o = { id: r.id, ok: r.ok, s: r.s }; if (r.retry) { o.retry = true; } if (r.self) { o.self = true; } if (r.typed) { o.typed = r.typed; } return o; }),
+      source: 'pocket' };
+    if (early) { rec.notes = 'ended early'; }
+    host.persist(rec, function (msg) { var n = $('found-saved'); if (n) { n.textContent = msg; } host.conn(); });
+    summary(s, rec, items, correct);
+  }
+  function summary(s, rec, items, correct) {
+    var f = frame('Summary');
+    f.mid.appendChild(el('h2', null, (s.mode === 'review' ? 'Review' : s.mode === 'cards' ? 'Flashcards' : titleOf(s.mode)) + ': ' + correct + ' / ' + items + (items ? ' (' + Math.round(correct / items * 100) + '%)' : '')));
+    var acc = items ? correct / items : 0;
+    if (s.mode === 'review') { f.mid.appendChild(el('p', acc >= 0.9 ? 'verdict good' : 'verdict', acc >= 0.9 ? 'At or above the 90% goal.' : 'The goal is 90% or more. Misses return after 1, 3 and 7 days; do another round now.')); }
+    if (s.mode === 'cards') { f.mid.appendChild(el('p', 'muted small', 'Self-graded: it feeds the review schedule, not your accuracy.')); }
+    var h = history(), lad = isMenu(s.mode) ? K.menuLadder(h) : K.ladder(h);
+    if (lad.unlocked > s.lad0.unlocked) { f.mid.appendChild(el('p', 'verdict good', 'Unlocked: ' + titleOf(lad.current) + '.')); }
+    else if (isLadder(s.mode)) {
+      f.mid.appendChild(el('p', 'muted small', acc >= K.UNLOCK_ACC ? 'That session counts toward unlocking the next level (needs 2 in a row at 85% or more).' : 'Below 85%: no progress toward the next level this time.'));
+    }
+    var missed = s.results.filter(function (r) { return !r.ok && !r.retry; });
+    if (missed.length && (s.mode === 'review' || s.mode === 'cards')) {
+      f.mid.appendChild(el('p', 'step', 'To revisit'));
+      var ol = el('ul', 'found-miss');
+      missed.forEach(function (r) { var it = itemById(r.id); if (it) { ol.appendChild(el('li', null, it.q + ' → ' + it.options[it.answer])); } });
+      f.mid.appendChild(ol);
+    }
+    var saved = el('p', 'hint'); saved.id = 'found-saved'; saved.textContent = 'Saving…'; f.mid.appendChild(saved);
+    var row = el('div', 'found-row two');
+    row.appendChild(btn('Home', 'big', function () { closeView(); }));
+    row.appendChild(btn('Again', 'big found-next', function () { var m = s.mode; st = null; start(m); }));
+    f.foot.appendChild(row);
+    st = null;
+  }
+
+  window.GymFound = {
+    init: function (hooks) { host = hooks; },
+    renderCard: function () { if (host) { renderCard(); } },
+    study: study,
+    _start: function (m) { start(m); }
+  };
+})();

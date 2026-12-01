@@ -16,12 +16,18 @@
   var REGIONS_BY_LEVEL = [['NL'], ['NL', 'DE'], ['NL', 'DE', 'EU'], ['NL', 'DE', 'EU', 'World'], ['NL', 'DE', 'EU', 'World']];
 
   function nn(x) { return C.num(x, 'en', 2); }
+  var ALLOW = null;   // optional {key: true} (keys 'a:<fact id>' / 'b:<benchmark id>'): the app restricts the quiz to cards already studied
+  function setAllow(a) { ALLOW = a || null; }
+  function allowed(key) { return !ALLOW || !!ALLOW[key]; }
   function pool(level) {
     var ok = REGIONS_BY_LEVEL[level - 1];
-    return D.facts.filter(function (f) { return ok.indexOf(f.region) >= 0 && typeof f.value === 'number' && f.value > 0; });
+    return D.facts.filter(function (f) { return ok.indexOf(f.region) >= 0 && typeof f.value === 'number' && f.value > 0 && allowed('a:' + f.id); });
   }
+  function benchPool() { return D.benchmarks.filter(function (b) { return allowed('b:' + b.id); }); }
   function anchor(rng, L) {
-    var f = pick(rng, pool(L)), label = f.label.replace(/\s+$/, '');
+    var P = pool(L);
+    if (!P.length) { return null; }
+    var f = pick(rng, P), label = f.label.replace(/\s+$/, '');
     return { params: { fact: f.id }, prompt: 'Anchor: ' + label + ' in ' + REGION_NAME[f.region] + ' (about ' + f.year + '). What is it?',
       answer: f.value, unit: f.unit, any_digits: true, tolerance: L >= 4 ? 0.05 : 0.1, unit_mode: 'given', unit_hint: 'in ' + f.unit + '; about is fine', tags: ['anchor', 'misread'],
       solution: [label + ', ' + REGION_NAME[f.region] + ', ' + f.year + ': ' + nn(f.value) + ' ' + f.unit + '.', 'Source: ' + f.source_url],
@@ -38,7 +44,9 @@
   }
   function disjoint(a, b) { return a[1] < b[0] || b[1] < a[0]; }
   function benchmark(rng, L) {
-    var b = pick(rng, D.benchmarks), pct = b.unit.indexOf('%') === 0, cand = [0.25, 0.4, 0.5, 2, 2.5, 4], opts = [], correct = [b.low, b.high], i;
+    var BP = benchPool();
+    if (!BP.length) { return null; }
+    var b = pick(rng, BP), pct = b.unit.indexOf('%') === 0, cand = [0.25, 0.4, 0.5, 2, 2.5, 4], opts = [], correct = [b.low, b.high], i;
     cand = C.shuffle(rng, cand);
     for (i = 0; i < cand.length && opts.length < 3; i++) {
       var r = scaledRange(b, cand[i]);
@@ -57,6 +65,24 @@
       solution: [b.industry + ' · ' + b.metric + ': ' + ct + ' (' + b.year + '). ' + (b.caveat || ''), 'Source: ' + b.source_url],
       sowhat: b.why };
   }
+  /* Study cards (module E, learn before test): value, unit, source, one line of why. Unscored. */
+  function studyCards(level) {
+    var out = pool0(level).map(function (f) {
+      var label = f.label.replace(/\s+$/, '');
+      return { key: 'a:' + f.id, title: label + ' · ' + REGION_NAME[f.region] + ' (' + f.year + ')', value: nn(f.value) + ' ' + f.unit, source: f.source_url,
+        why: 'An anchor to sanity-check any estimate that touches "' + label.toLowerCase() + '".' };
+    });
+    if (level >= 2) {
+      D.benchmarks.forEach(function (b) {
+        out.push({ key: 'b:' + b.id, title: 'Typical ' + b.metric + ' · ' + b.industry + ' (' + b.year + ')', value: range(b.low, b.high, b.unit), source: b.source_url, why: b.why });
+      });
+    }
+    return out;
+  }
+  function pool0(level) {
+    var ok = REGIONS_BY_LEVEL[level - 1];
+    return D.facts.filter(function (f) { return ok.indexOf(f.region) >= 0 && typeof f.value === 'number' && f.value > 0; });
+  }
   var GEN = { anchor: anchor, benchmark: benchmark };
   function kindsFor(L) { return L === 1 ? ['anchor'] : (L === 2 ? ['anchor', 'anchor', 'benchmark'] : ['anchor', 'benchmark']); }
   var levelNotes = [
@@ -66,5 +92,5 @@
     'Beyond typical interview level: world anchors too, and recall must be within 5 %.',
     'Beyond typical interview level: the same, at the 5 % tolerance with the full benchmark set.'
   ];
-  return { title: 'Anchors & Benchmarks', levelNotes: levelNotes, GEN: GEN, kindsFor: kindsFor, generate: C.makeGenerate('anchors', GEN, kindsFor), mulberry32: C.mulberry32 };
+  return { title: 'Anchors & Benchmarks', setAllow: setAllow, studyCards: studyCards, levelNotes: levelNotes, GEN: GEN, kindsFor: kindsFor, generate: C.makeGenerate('anchors', GEN, kindsFor), mulberry32: C.mulberry32 };
 });

@@ -310,6 +310,10 @@
       plus.onclick = function () { setLevel(m.key, s.level + 1, true); renderHome(); };
       lv.appendChild(minus); lv.appendChild(lab); lv.appendChild(plus);
       if (!m.selfGraded) { card.appendChild(lv); }
+      if (m.key === 'anchors' && G.anchors && G.anchors.studyCards) {
+        var ec = eCounts();
+        card.appendChild(el('p', 'muted small', 'Cards: ' + ec.fresh + ' new · ' + ec.learning + ' learning · ' + ec.known + ' known. New cards are shown first (unscored) and quizzed from the next session.'));
+      }
       var win = s.window;
       if (win.length) {
         var acc = win.filter(function (x) { return x.ok; }).length / win.length;
@@ -336,6 +340,7 @@
     ab.classList.toggle('on', prefs.auto);
     renderRecent();
     renderConn();
+    if (window.GymFound) { GymFound.renderCard(); }
   }
 
   function renderRecent() {
@@ -364,8 +369,44 @@
   var run = null;   // the active sprint
   var tick = null;
 
-  function startSprint(mod) {
+  // ---- module E: learn before test (study cards first, quizzed from the next session, then spaced) ----
+  var KEY_E = 'casegym.trainer.estudy.v1';
+  function loadE() { var e = load(KEY_E, {}); return (e && typeof e === 'object') ? e : {}; }
+  function eCounts() {
+    var es = loadE(), all = [], c = { fresh: 0, learning: 0, known: 0 }, seen = {};
+    for (var L = 1; L <= 5; L++) { G.anchors.studyCards(L).forEach(function (x) { if (!seen[x.key]) { seen[x.key] = 1; all.push(x.key); } }); }
+    all.forEach(function (k) { var e = es[k]; if (!e) { c.fresh += 1; } else if (e.right >= 2) { c.known += 1; } else { c.learning += 1; } });
+    return c;
+  }
+  function eRecord(item, ok) {
+    var k = item.params && (item.params.fact ? 'a:' + item.params.fact : item.params.bench ? 'b:' + item.params.bench : null);
+    if (!k) { return; }
+    var es = loadE(), e = es[k];
+    if (!e) { return; }
+    e.right = ok ? (e.right || 0) + 1 : 0;
+    es[k] = e; save(KEY_E, es);
+  }
+  function startAnchors() {
+    var es = loadE(), td = today(), rng = C.mulberry32(C.randomSeed());
+    var fresh = C.shuffle(rng, G.anchors.studyCards(state.anchors.level).filter(function (x) { return !es[x.key]; })).slice(0, 5);
+    function go() {
+      var allow = {}, n = 0;
+      Object.keys(es).forEach(function (k) { if (es[k].first < td) { allow[k] = true; n += 1; } });
+      if (!n) { show('home'); renderHome(); toast('Studied ' + fresh.length + ' new card(s). Your quiz on them starts next session.'); return; }
+      G.anchors.setAllow(allow);
+      startSprint('anchors', true);
+    }
+    if (!fresh.length || !window.GymFound || !GymFound.study) { go(); return; }
+    GymFound.study(fresh, function () {
+      fresh.forEach(function (x) { es[x.key] = { first: td, right: 0 }; });
+      save(KEY_E, es);
+      go();
+    });
+  }
+
+  function startSprint(mod, skipStudy) {
     if (!G[mod] || !C) { alert('Generators did not load (../generators/*.js).'); return; }
+    if (mod === 'anchors' && !skipStudy && G.anchors.studyCards) { return startAnchors(); }
     lastModule = prefs.last = mod;
     var n = parseInt($('n-items').value, 10);
     if (!(n >= 3 && n <= 60)) { n = moduleInfo(mod).defaultN; }
@@ -374,8 +415,13 @@
     run = {
       mod: mod, gen: G[mod], rng: C.mulberry32(C.randomSeed()), mode: prefs.mode, n: n, pressure: prefs.pressure,
       started: Date.now(), levelStart: state[mod].level, levelChanges: [], results: [], item: null, phase: null,
-      itemStart: 0, setupChoice: null, value: NaN, tag: null, timeUp: false, lastIds: {}
+      itemStart: 0, setupChoice: null, value: NaN, tag: null, timeUp: false, lastIds: {}, placement: null
     };
+    if (mod === 'exhibit' && !state.exhibit.placed) {   // placement check: samples L1-L4 so mastered levels are skipped; normal promotion after
+      state.exhibit.placed = true;
+      if (state.exhibit.level === 1 && !state.exhibit.window.length) { run.placement = { level: 1, done: [] }; }
+      saveState();
+    }
     show('run');
     $('run-module').textContent = moduleInfo(mod).letter + '. ' + moduleInfo(mod).title;
     nextItem();
@@ -639,7 +685,8 @@
     run.results.push(res);
     run.current = res;
     showFeedback(res, raw, forcedMiss, quick);
-    updateAdaptive(res);
+    if (run.mod === 'anchors') { eRecord(run.item, res.ok); }
+    if (!placementStep(res)) { updateAdaptive(res); }
     renderProgress();
     $('btn-next').textContent = (run.mode === 'items' && run.results.length >= run.n) ? 'Finish' : 'Next';
     if (quick) {
@@ -740,6 +787,24 @@
   }
 
   /* Promotion/demotion over the last WINDOW items at the current level, plus spaced re-serve of missed kinds. */
+  /* Placement (module D, first sprint): two right in a row at L1, L2, L3, L4 in turn; the first miss stops it. Passing L4 places at L4 (L5 is beyond interview level). */
+  function placementStep(res) {
+    var pl = run && run.placement;
+    if (!pl) { return false; }
+    var s = state[run.mod], from = pl.level, placed = null;
+    pl.done.push(!!res.ok);
+    if (!res.ok) { placed = from; }
+    else if (pl.done.length >= 2) { if (from >= 4) { placed = 4; } else { pl.level = from + 1; pl.done = []; } }
+    if (pl.level !== s.level && placed === null) { s.level = pl.level; s.window = []; s.queue = []; saveState(); }
+    if (placed !== null) {
+      run.placement = null;
+      var was = run.levelStart;
+      s.level = placed; s.window = []; s.queue = []; saveState();
+      run.levelChanges.push({ from: was, to: placed, after: run.results.length, accuracy: 0, median_seconds: 0, placement: true });
+      toast('Placement done: you start at level ' + placed + ' (normal promotion from here).');
+    }
+    return true;
+  }
   function updateAdaptive(res) {
     if (moduleInfo(run.mod).selfGraded) { return; }
     var s = state[run.mod];
@@ -1218,6 +1283,12 @@
 
   if (!C || !G.arithmetic || !G.casemath || !G.scale || !G.exhibit || !G.anchors || !G.cards) {
     document.querySelector('main').insertBefore(el('p', 'verdict bad', 'The generators did not load. Keep trainer/static and trainer/generators side by side.'), document.querySelector('main').firstChild);
+  }
+  if (window.GymFound) {
+    GymFound.init({ el: el, today: today, history: function () { var h = load(KEY_HISTORY, []); return Array.isArray(h) ? h : []; },
+      persist: function (rec, cb) { persistSummary(rec, cb || function () {}); }, conn: renderConn, home: function () { show('home'); renderHome(); },
+      rng: function () { return C.mulberry32(C.randomSeed()); },
+      newId: function (mod) { return 'gym-' + mod + '-' + new Date().getTime().toString(36) + '-' + C.uid(C.mulberry32(C.randomSeed())).slice(0, 4); } });
   }
   show('home');
   renderHome();
