@@ -32,7 +32,7 @@
   var MOVE_LABEL = {};
   MOVES.forEach(function (m) { MOVE_LABEL[m[0]] = m[1]; });
   var TOPIC_LABEL = { format: 'Case format', table: 'Research-project table', blocks: 'Building blocks', numbers: 'Small numbers', moves: 'Opening moves', clarify: 'Clarifying questions',
-    types: 'Case types', tailor: 'Tailored trees', after: 'After the opening', stuck: 'When stuck', glossary: 'Glossary' };
+    types: 'Case types', tailor: 'Tailored trees', after: 'After the opening', stuck: 'When stuck', glossary: 'Glossary', ma: 'Deals and investments', ops: 'Operations', public: 'Public and social', health: 'Healthcare without expertise', ai: 'AI-assisted case', primers: 'Industry primers' };
 
   function $(id) { return document.getElementById(id); }
   function el(tag, cls, text) { return host.el(tag, cls, text); }
