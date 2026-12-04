@@ -304,3 +304,7 @@ body.found-open { overflow: hidden; overscroll-behavior: none; }
 .found-miss { padding-left: 18px; font-size: .9rem; }
 .found-opt.sel { border-color: var(--accent); box-shadow: inset 0 0 0 2px var(--accent); }
 .found-prompt { font-size: 1.05rem; line-height: 1.4; margin: 0 0 10px; }
+
+.found-study-title { margin: 6px 0 4px; }
+.found-study { margin: 6px 0 0; padding-left: 20px; font-size: 1rem; }
+.found-study li { margin: 8px 0; overflow-wrap: anywhere; }

@@ -89,7 +89,7 @@
   function start(mode) {
     if (!ready()) { return; }
     var rng = rngNew(), h = history(), today = host.today(), ids = D.items.map(function (x) { return x.id; });
-    st = { mode: mode, results: [], idx: 0, t0: Date.now(), tItem: Date.now(), queue: [], answered: false, lad0: isMenu(mode) ? K.menuLadder(h) : K.ladder(h), sm0: K.summary(ids, K.replay(h), today), flagged: {} };
+    st = { mode: mode, results: [], idx: 0, t0: Date.now(), tItem: Date.now(), queue: [], answered: false, lad0: isMenu(mode) ? K.menuLadder(h) : K.ladder(h), sm0: K.summary(ids, K.replay(h), today), flagged: {}, studied: {} };
     if (mode === 'review' || mode === 'cards') {
       var q = K.queue(ids, K.replay(h), today), n = SESSION_N[mode];
       var pickIds = q.due.slice(0, n);
@@ -133,12 +133,35 @@
     v.appendChild(foot);
     return { mid: mid, foot: foot };
   }
+  // ---- study cards: shown once per topic (and once per menu step), before its first question, unscored ----
+  var STUDY_KEY = 'casegym.found.study.v1';
+  function studySeen() { try { var v = JSON.parse(localStorage.getItem(STUDY_KEY) || '{}'); return v && typeof v === 'object' ? v : {}; } catch (e) { return {}; } }
+  function studyMark(key) { var v = studySeen(); v[key] = host.today(); try { localStorage.setItem(STUDY_KEY, JSON.stringify(v)); } catch (e) { /* private mode: the card just shows again */ } }
+  function studyFor(cur) {   // the card this question needs and has not shown yet, or null
+    var S = D.study || {}, key, src, lang;
+    if (cur.id) { var it = itemById(cur.id); key = 'f:' + it.topic + ':' + it.lang; src = (S.foundations || {})[it.topic]; lang = it.lang; }
+    else if (cur.menu) { lang = cur.menu.lang; key = 'm:' + st.mode + ':' + lang; src = (S.menu || {})[st.mode]; }
+    else { return null; }
+    var card = src && (src[lang] || src.en);
+    if (!card || !card.lines || !card.lines.length || st.studied[key] || studySeen()[key]) { return null; }
+    return { key: key, title: card.title, lines: card.lines };
+  }
+  function renderStudy(card) {
+    var f = frame(progressText());
+    f.mid.appendChild(el('p', 'found-topic muted small', 'Read first · not scored'));
+    f.mid.appendChild(el('h3', 'found-study-title', card.title));
+    var ul = el('ul', 'found-study');
+    card.lines.forEach(function (ln) { ul.appendChild(el('li', null, ln)); });
+    f.mid.appendChild(ul);
+    f.foot.appendChild(btn('Got it: first question', 'big found-next found-study-go', function () { st.studied[card.key] = true; studyMark(card.key); render(); }));
+  }
   function render() {
     if (!st) { return; }
     st.answered = false;
     st.tItem = Date.now();
     if (st.idx >= st.queue.length) { return endSession(false); }
     var cur = st.queue[st.idx];
+    if (!cur.retry) { var sc = studyFor(cur); if (sc) { return renderStudy(sc); } }
     if (st.mode === 'review') { renderMc(cur); } else if (st.mode === 'cards') { renderCardFace(cur); } else if (st.mode === 'spot') { renderSpot(cur); } else if (st.mode === 'choose') { renderChoose(cur); } else if (st.mode === 'type') { renderType(cur); } else if (st.mode === 'buckets') { renderPick(cur, 'b'); } else if (st.mode === 'subs') { renderPick(cur, 's'); } else if (st.mode === 'start') { renderStart(cur); } else { renderComplete(cur); }
   }
   function progressText() {
@@ -183,7 +206,7 @@
     box.appendChild(el('p', 'verdict ' + (ok ? 'good' : 'bad'), ok ? 'Correct' : 'Not quite'));
     box.appendChild(el('p', null, why));
     (notes || []).forEach(function (n) { if (n) { box.appendChild(el('p', 'found-miss', n)); } });
-    if (cite) { box.appendChild(el('p', 'muted small', /^Playbook/.test(cite) ? cite : 'Primer: ' + cite)); }
+    if (cite) { box.appendChild(el('p', 'muted small', /^Playbook/.test(cite) ? cite : 'Read more: primer, ' + String(cite).replace('§', 'section '))); }
     f.mid.appendChild(box);
     box.scrollIntoView && box.scrollIntoView({ block: 'nearest' });
   }
@@ -196,7 +219,7 @@
     f.mid.appendChild(el('p', 'found-q', front));
     var backBox = el('div', 'found-explain'); backBox.hidden = true;
     backBox.appendChild(el('p', null, back));
-    if (it.cite) { backBox.appendChild(el('p', 'muted small', 'Primer: ' + it.cite)); }
+    if (it.cite) { backBox.appendChild(el('p', 'muted small', 'Read more: primer, ' + String(it.cite).replace('§', 'section '))); }
     f.mid.appendChild(backBox);
     var show = btn('Show answer', 'big found-next', function () {
       backBox.hidden = false; clear(f.foot);

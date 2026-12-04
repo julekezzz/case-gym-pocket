@@ -16,7 +16,7 @@
   ];
   /* Pacing and promotion constants live in generators/levels.js (one source, also read by tools/progression.py). */
   var L = window.GymLevels;
-  var TARGETS = L.TARGETS, WINDOW = L.WINDOW, PROMOTE_ACC = L.PROMOTE_ACC, DEMOTE_ACC = L.DEMOTE_ACC, SPRINT_SECONDS = L.SPRINT_SECONDS;
+  var TARGETS = L.TARGETS, PROMOTE_ACC = L.PROMOTE_ACC, DEMOTE_ACC = L.DEMOTE_ACC, SPRINT_SECONDS = L.SPRINT_SECONDS, MIN_ROUND = L.MIN_ROUND, C_DEMOTE_ROUNDS = L.DEMOTE_ROUNDS;
   var TAGS = [
     { tag: 'scale', key: 's', label: 'Scale (zeros, million/billion)' },
     { tag: '% base', key: 'b', label: '% base (wrong denominator)' },
@@ -143,7 +143,9 @@
     var s = state[m.key];
     if (!s || typeof s !== 'object') { s = state[m.key] = {}; }
     if (!(s.level >= 1 && s.level <= 5)) { s.level = 1; }
-    if (!Array.isArray(s.window)) { s.window = []; }
+    delete s.window;   // the old rolling window is gone: levels now change only at the end of a counted round
+    if (!s.last || typeof s.last !== 'object') { s.last = null; }   // last counted round: {n, ok, median, level, target, result, to}
+    if (typeof s.low !== 'number') { s.low = 0; }   // counted rounds in a row below the demote line
     if (!Array.isArray(s.queue)) { s.queue = []; }
     if (typeof s.served !== 'number') { s.served = 0; }
   });
@@ -234,9 +236,34 @@
       (server.up ? '' : POCKET ? 'Tap "Export sync code" and paste it at home with: ./gym import <code>.' : 'Export JSON to keep a backup; import it later with the server running to merge it (duplicates are skipped).');
   }
 
-  function winSummary(win) {   // [correct, items, median seconds] of the promotion window; travels with the sync code
-    var ok = win.filter(function (x) { return x.ok; }).length;
-    return [ok, win.length, win.length ? Math.round(median(win.map(function (x) { return x.s; })) * 10) / 10 : 0];
+  /* ---- Rounds: a level changes only at the END of a completed round, from that round's items alone (GymLevels.decideRound) ---- */
+  function roundText(d) {
+    if (!d.counted) {
+      return 'Practice only, not counted: ' + d.n + ' item' + (d.n === 1 ? '' : 's') + (d.placement ? ' (placement sprint).' : !d.completed ? ' (ended early). A round counts when it is completed.' :
+        ' (a round needs at least ' + d.min + ' items to count).') + ' The level stays at L' + d.level + '.';
+    }
+    var head = 'Round: ' + d.ok + '/' + d.n + ' (' + Math.round(d.accuracy * 100) + '%), median ' + Math.round(d.median) + ' s vs target ' + d.target + ' s → ';
+    if (d.result === 'promoted') { return head + 'promoted to L' + d.to; }
+    if (d.result === 'demoted') { return head + 'back to L' + d.to + ' (second round in a row below ' + Math.round(DEMOTE_ACC * 100) + '%)'; }
+    var parts = [];
+    if (d.accuracy < DEMOTE_ACC) {
+      parts.push(d.low + ' of ' + C_DEMOTE_ROUNDS + ' low rounds in a row' + (d.level > 1 ? '; another round below ' + Math.round(DEMOTE_ACC * 100) + '% drops you to L' + (d.level - 1) : ''));
+    }
+    if (d.level < 5) {
+      if (d.need_ok > 0) { parts.push(d.need_ok + ' more correct needed'); }
+      if (d.too_slow > 0) { parts.push('median ' + d.too_slow + ' s too slow'); }
+    } else { parts.push('top level'); }
+    return head + 'stays at L' + d.level + (parts.length ? ' (' + parts.join('; ') + ')' : '');
+  }
+  function lastRoundText(mod) {
+    var s = state[mod];
+    return s.last ? 'Last counted round: ' + roundText(s.last).replace(/^Round: /, '') : 'No counted round yet at this level.';
+  }
+  function nextRoundText(mod) {
+    var s = state[mod], min = MIN_ROUND[mod], lv = s.level;
+    var t = 'Next round: complete at least ' + min + ' items. Up: ≥ ' + Math.ceil(PROMOTE_ACC * min - 1e-9) + '/' + min + ' correct and median ≤ ' + target(mod, lv) + ' s.';
+    if (lv > 1) { t += ' Down: ' + (s.low ? 'one more round' : C_DEMOTE_ROUNDS + ' rounds in a row') + ' below ' + Math.round(DEMOTE_ACC * 100) + '%.'; }
+    return t;
   }
 
   /* ---- Levels tab: every progression rule of the gym and where you are now (data from progression.js, built from the code) ---- */
@@ -260,20 +287,13 @@
     box.appendChild(el('p', 'muted small', P.note));
     MODULES.forEach(function (m) {
       if (m.selfGraded) { return; }
-      var info = P.gym.modules[m.key], s = state[m.key], win = s.window;
+      var info = P.gym.modules[m.key], s = state[m.key];
       var card = el('section', 'module lvlcard');
       card.appendChild(el('strong', null, m.letter + '. ' + info.title));
       card.appendChild(el('p', 'lvlnow', 'Level ' + s.level + ' of 5 · target ' + target(m.key, s.level) + ' s per item'));
-      var prog;
-      if (!win.length) { prog = '0/' + WINDOW + ' at this level · ' + WINDOW + ' more items before the promotion check'; }
-      else {
-        var ok = win.filter(function (x) { return x.ok; }).length;
-        prog = win.length + '/' + WINDOW + ' at this level · ' + Math.round(100 * ok / win.length) + '% · median ' +
-          Math.round(median(win.map(function (x) { return x.s; }))) + ' s vs target ' + target(m.key, s.level) + ' s';
-        if (win.length < WINDOW) { prog += ' · ' + (WINDOW - win.length) + ' more items before the promotion check'; }
-      }
-      card.appendChild(el('p', 'small', prog));
-      card.appendChild(el('p', 'small muted', P.gym.rules.up + ' ' + P.gym.rules.down + ' ' + P.gym.rules.reset));
+      card.appendChild(el('p', 'small', lastRoundText(m.key)));
+      card.appendChild(el('p', 'small', nextRoundText(m.key)));
+      card.appendChild(el('p', 'small muted', P.gym.rules.up + ' ' + P.gym.rules.down + ' ' + P.gym.rules.count));
       info.levels.forEach(function (lv) {
         var d = el('details', 'lvl' + (lv.level === s.level ? ' now' : ''));
         if (lv.level === s.level) { d.open = true; }
@@ -284,8 +304,8 @@
       });
       box.appendChild(card);
     });
-    box.appendChild(el('p', 'foot', 'Targets and thresholds are program heuristics (' + c.WINDOW + '-item window, ' + Math.round(c.PROMOTE_ACC * 100) +
-      '% up, below ' + Math.round(c.DEMOTE_ACC * 100) + '% down), not official standards.'));
+    box.appendChild(el('p', 'foot', 'Targets and thresholds are program heuristics (' + Math.round(c.PROMOTE_ACC * 100) + '% in one round to go up; below ' +
+      Math.round(c.DEMOTE_ACC * 100) + '% in ' + c.DEMOTE_ROUNDS + ' rounds in a row to go down), not official standards.'));
   }
 
   function renderHome() {
@@ -314,12 +334,7 @@
         var ec = eCounts();
         card.appendChild(el('p', 'muted small', 'Cards: ' + ec.fresh + ' new · ' + ec.learning + ' learning · ' + ec.known + ' known. New cards are shown first (unscored) and quizzed from the next session.'));
       }
-      var win = s.window;
-      if (win.length) {
-        var acc = win.filter(function (x) { return x.ok; }).length / win.length;
-        card.appendChild(el('p', 'muted small', 'Last ' + win.length + ' at this level: ' + Math.round(acc * 100) + '% correct, median ' +
-          fmtSecs(median(win.map(function (x) { return x.s; }))) + (s.queue.length ? ' · ' + s.queue.length + ' item type(s) queued for re-serve' : '')));
-      }
+      if (!m.selfGraded) { card.appendChild(el('p', 'muted small', lastRoundText(m.key) + (s.queue.length ? ' · ' + s.queue.length + ' item type(s) queued for re-serve' : ''))); }
       var go = el('button', 'primary', 'Start');
       go.type = 'button';
       go.onclick = function () { startSprint(m.key); };
@@ -360,7 +375,7 @@
     var s = state[mod];
     if (level === s.level) { return; }
     s.level = level;
-    s.window = [];
+    s.low = 0;
     if (manual) { s.queue = []; }
     saveState();
   }
@@ -415,11 +430,11 @@
     run = {
       mod: mod, gen: G[mod], rng: C.mulberry32(C.randomSeed()), mode: prefs.mode, n: n, pressure: prefs.pressure,
       started: Date.now(), levelStart: state[mod].level, levelChanges: [], results: [], item: null, phase: null,
-      itemStart: 0, setupChoice: null, value: NaN, tag: null, timeUp: false, lastIds: {}, placement: null
+      itemStart: 0, setupChoice: null, value: NaN, tag: null, timeUp: false, lastIds: {}, placement: null, placementRun: false
     };
     if (mod === 'exhibit' && !state.exhibit.placed) {   // placement check: samples L1-L4 so mastered levels are skipped; normal promotion after
       state.exhibit.placed = true;
-      if (state.exhibit.level === 1 && !state.exhibit.window.length) { run.placement = { level: 1, done: [] }; }
+      if (state.exhibit.level === 1 && !state.exhibit.last) { run.placement = { level: 1, done: [] }; run.placementRun = true; }
       saveState();
     }
     show('run');
@@ -786,7 +801,7 @@
     renderTags(cur);
   }
 
-  /* Promotion/demotion over the last WINDOW items at the current level, plus spaced re-serve of missed kinds. */
+  /* Spaced re-serve of missed kinds. Level changes are NOT decided here: only at the end of a round (endRound). */
   /* Placement (module D, first sprint): two right in a row at L1, L2, L3, L4 in turn; the first miss stops it. Passing L4 places at L4 (L5 is beyond interview level). */
   function placementStep(res) {
     var pl = run && run.placement;
@@ -795,11 +810,11 @@
     pl.done.push(!!res.ok);
     if (!res.ok) { placed = from; }
     else if (pl.done.length >= 2) { if (from >= 4) { placed = 4; } else { pl.level = from + 1; pl.done = []; } }
-    if (pl.level !== s.level && placed === null) { s.level = pl.level; s.window = []; s.queue = []; saveState(); }
+    if (pl.level !== s.level && placed === null) { s.level = pl.level; s.low = 0; s.last = null; s.queue = []; saveState(); }
     if (placed !== null) {
       run.placement = null;
       var was = run.levelStart;
-      s.level = placed; s.window = []; s.queue = []; saveState();
+      s.level = placed; s.low = 0; s.last = null; s.queue = []; saveState();
       run.levelChanges.push({ from: was, to: placed, after: run.results.length, accuracy: 0, median_seconds: 0, placement: true });
       toast('Placement done: you start at level ' + placed + ' (normal promotion from here).');
     }
@@ -808,8 +823,6 @@
   function updateAdaptive(res) {
     if (moduleInfo(run.mod).selfGraded) { return; }
     var s = state[run.mod];
-    s.window.push({ ok: res.ok, s: res.seconds });
-    if (s.window.length > WINDOW) { s.window = s.window.slice(s.window.length - WINDOW); }
     // spaced re-serve: missed kind comes back after 3 items, then 8; two clean re-serves retire it
     var q = run.reserve;
     if (q) {
@@ -824,18 +837,6 @@
       if (existing) { existing.step = 0; existing.due = s.served + 3; }
       else { s.queue.push({ kind: res.kind, step: 0, due: s.served + 3 }); }
       if (s.queue.length > 30) { s.queue = s.queue.slice(s.queue.length - 30); }
-    }
-    if (s.window.length >= WINDOW) {
-      var acc = s.window.filter(function (x) { return x.ok; }).length / s.window.length;
-      var med = median(s.window.map(function (x) { return x.s; }));
-      var from = s.level;
-      if (acc >= PROMOTE_ACC && med <= target(run.mod, s.level) && s.level < 5) { setLevel(run.mod, s.level + 1); }
-      else if (acc < DEMOTE_ACC && s.level > 1) { setLevel(run.mod, s.level - 1); }
-      if (s.level !== from) {
-        run.levelChanges.push({ from: from, to: s.level, after: run.results.length, accuracy: Math.round(acc * 100) / 100, median_seconds: Math.round(med * 10) / 10 });
-        toast(s.level > from ? 'Promoted to level ' + s.level + ' (last 20: ' + Math.round(acc * 100) + '%, median ' + fmtSecs(med) + ').'
-          : 'Back to level ' + s.level + ' (last 20: ' + Math.round(acc * 100) + '% correct). Consolidate, then climb again.');
-      }
     }
     saveState();
   }
@@ -927,6 +928,21 @@
     var secs = r.results.reduce(function (a, x) { return a + x.seconds; }, 0);
     var tags = {};
     r.results.forEach(function (x) { if (!x.ok) { (x.tags && x.tags.length ? x.tags : (x.tag ? [x.tag] : [])).forEach(function (t) { tags[t] = (tags[t] || 0) + 1; }); } });
+    var completed = (r.mode === 'items' && r.results.length >= r.n) || (r.mode === 'time' && !!r.timeUp);
+    var round = null;
+    if (!moduleInfo(r.mod).selfGraded) {
+      var st = state[r.mod];
+      round = L.decideRound(r.mod, r.levelStart, r.results.map(function (x) { return { ok: x.ok, s: x.seconds }; }), completed && !r.placementRun, st.low);
+      round.completed = completed; if (r.placementRun) { round.placement = true; }
+      if (round.counted) {
+        st.last = round; st.low = round.low;
+        if (round.to !== round.level) {
+          st.level = round.to; st.low = 0; st.queue = [];
+          r.levelChanges.push({ from: round.level, to: round.to, after: r.results.length, accuracy: round.accuracy, median_seconds: round.median });
+        }
+      }
+      saveState();
+    }
     var headRight = r.results.filter(function (x) { return !x.ok && x.head_correct; }).length;
     var stamp = new Date();
     var rec = {
@@ -935,7 +951,7 @@
       accuracy: Math.round(correct / items * 1000) / 1000,
       median_seconds: Math.round(median(r.results.map(function (x) { return x.seconds; })) * 10) / 10,
       level_start: r.levelStart, level_end: state[r.mod].level, level_changes: r.levelChanges, tags: tags, head_correct: headRight,
-      lvl_win: winSummary(state[r.mod].window),
+      completed: completed, round: round,
       self_graded: !!moduleInfo(r.mod).selfGraded, pressure: r.pressure, sprint: r.mode === 'time' ? '10min' : r.n + ' items', source: viaServer() ? 'trainer' : 'trainer-file',
       results: r.results.map(function (x) {
         var o = { id: x.id, kind: x.kind, level: x.level, ok: x.ok, s: x.seconds };
@@ -994,15 +1010,9 @@
     clear(lv);
     if (moduleInfo(r.mod).selfGraded) { lv.appendChild(el('p', 'muted', 'Self-graded: this sprint is not counted toward levels or gates.')); }
     else { lv.appendChild(el('h3', null, 'Level changes'));
-    if (!rec.level_changes.length) {
-      var s = state[r.mod], n = s.window.length;
-      lv.appendChild(el('p', 'muted', n < WINDOW ? (WINDOW - n) + ' more item' + (WINDOW - n === 1 ? '' : 's') + ' before the promotion check (needs ≥ ' + Math.round(PROMOTE_ACC * 100) + '% of the last ' + WINDOW + ' and a median ≤ ' + tgt + ' s).'
-        : 'Promotion check runs after every item: ≥ ' + Math.round(PROMOTE_ACC * 100) + '% of the last ' + WINDOW + ' correct and a median ≤ ' + tgt + ' s; below ' + Math.round(DEMOTE_ACC * 100) + '% drops a level.'));
-    } else {
-      rec.level_changes.forEach(function (c) {
-        lv.appendChild(el('p', null, 'L' + c.from + ' → L' + c.to + ' after item ' + c.after + ' (last 20: ' + Math.round(c.accuracy * 100) + '%, median ' + fmtSecs(c.median_seconds) + ')'));
-      });
-    } }
+    if (rec.round) { lv.appendChild(el('p', rec.round.counted ? 'sumround' : 'muted', roundText(rec.round))); }
+    rec.level_changes.forEach(function (c) { if (c.placement) { lv.appendChild(el('p', null, 'Placement: L' + c.from + ' → L' + c.to + ' (normal rounds from here).')); } });
+    } 
     var ol = $('sum-items');
     clear(ol);
     r.results.forEach(function (x) {
