@@ -206,7 +206,7 @@
     box.appendChild(el('p', 'verdict ' + (ok ? 'good' : 'bad'), ok ? 'Correct' : 'Not quite'));
     box.appendChild(el('p', null, why));
     (notes || []).forEach(function (n) { if (n) { box.appendChild(el('p', 'found-miss', n)); } });
-    if (cite) { box.appendChild(el('p', 'muted small', /^Playbook/.test(cite) ? cite : 'Read more: primer, ' + String(cite).replace('§', 'section '))); }
+    if (cite) { box.appendChild(el('p', 'muted small', /^Playbook/.test(cite) ? cite : 'Read more: ' + cite)); }
     f.mid.appendChild(box);
     box.scrollIntoView && box.scrollIntoView({ block: 'nearest' });
   }
@@ -219,7 +219,7 @@
     f.mid.appendChild(el('p', 'found-q', front));
     var backBox = el('div', 'found-explain'); backBox.hidden = true;
     backBox.appendChild(el('p', null, back));
-    if (it.cite) { backBox.appendChild(el('p', 'muted small', 'Read more: primer, ' + String(it.cite).replace('§', 'section '))); }
+    if (it.cite) { backBox.appendChild(el('p', 'muted small', 'Read more: ' + it.cite)); }
     f.mid.appendChild(backBox);
     var show = btn('Show answer', 'big found-next', function () {
       backBox.hidden = false; clear(f.foot);
@@ -267,7 +267,7 @@
         var ok = k === c.better;
         record(c.id, ok);
         Array.prototype.forEach.call(wrap.children, function (n, p) { n.disabled = true; if ([first, second][p] === c.better) { n.classList.add('right'); } else if (n === b) { n.classList.add('wrong'); } });
-        explain(f, ok, 'Better: ' + (c.better === first ? 'A' : 'B') + '. ' + c.why, 'Primer §3 and §5');
+        explain(f, ok, 'Better: ' + (c.better === first ? 'A' : 'B') + '. ' + c.why, 'the opening, step by step; tailoring');
         nextBtn(f.foot);
       });
       wrap.appendChild(b);
@@ -366,7 +366,7 @@
         var ok = oi === right;
         record(c.id + ':' + cur.part, ok);
         Array.prototype.forEach.call(list.children, function (n, p) { n.disabled = true; if (order[p] === right) { n.classList.add('right'); } else if (n === b) { n.classList.add('wrong'); } });
-        explain(f, ok, why, 'Primer §3 Move 6');
+        explain(f, ok, why, 'the opening: step 6, hypothesis, starting point and data request');
         if (h) { nextBtn(f.foot, 'Next: the start').onclick = function () { cur.part = 's'; st.picked = true; render(); }; }
         else { nextBtn(f.foot, 'Next: type one sentence').onclick = function () { typedStep(cur); }; }
       });
