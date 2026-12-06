@@ -210,7 +210,7 @@
         var ok = oi === it.answer;
         record(it.id, ok, cur.retry ? { retry: true } : null);
         Array.prototype.forEach.call(list.children, function (c, p) { c.disabled = true; if (order[p] === it.answer) { c.classList.add('right'); } else if (c === b) { c.classList.add('wrong'); } });
-        explain(f, ok, it.why, it.cite, [!ok && it.why_wrong && it.why_wrong[oi] ? 'Your pick: ' + it.why_wrong[oi] : '', it.sayit ? 'Say it like this: ' + it.sayit : '']);
+        explain(f, ok, it.why, it.cite, [!ok && it.why_wrong && it.why_wrong[oi] ? 'Your pick: ' + it.why_wrong[oi] : '', it.sayit ? 'Say it like this (same move, another case: use your own facts): ' + it.sayit : '']);
         if (!ok && !cur.retry) { var at = Math.min(st.queue.length, st.idx + 4); st.queue.splice(at, 0, { id: it.id, retry: true }); }
         nextBtn(f.foot);
       });
