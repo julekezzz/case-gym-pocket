@@ -122,11 +122,41 @@
     Object.keys(st).forEach(function (t) { var a = st[t].n >= 3 ? st[t].ok / st[t].n : 0.5; if (a < bestA) { bestA = a; best = t; } });
     return best;
   }
-  /* One round: half "say it", half situation. In each half the weakest tag fills about half (3 of 5 say, 2 of 5 situation = 5 of 10),
-   * the rest is interleaved over the other tags. Due items first (most overdue), then new ones from the easiest tier up, then the shakiest.
-   * rng() in [0,1) breaks ties. weak = { say: tag, situation: tag }. */
-  function pickRound(items, st, today, weak, rng, n) {
-    n = n || QUICK_ROUND;
+  /* Difficulty by mastery (per kind: say it / situation), replayed from the counted rounds, never from "items left":
+   *   start at the lowest tier; a round's score is its first-attempt answers (retries and scheduled marks excluded) on items of the CURRENT tier;
+   *   promote when the latest rounds at this tier (at least 2, extended back until they hold >= TIER_MIN_ITEMS items of the tier) score >= 85%,
+   *   even if unseen items of the tier remain; demote one tier when the latest 2 rounds at this tier were each < 60% (each with >= 2 items).
+   *   A tier change starts a fresh window. Returns { tier, top, window: [{n, ok}] }. */
+  var TIER_UP = 0.85, TIER_DOWN = 0.6, TIER_MIN_ITEMS = 10, OTHER_SHARE = 0.2;
+  function tierState(records, items, kind) {
+    var m = byId(items), tiers = items.filter(function (it) { return it.kind === kind; }).map(function (it) { return it.tier || 1; });
+    var lo = tiers.length ? Math.min.apply(null, tiers) : 1, top = tiers.length ? Math.max.apply(null, tiers) : 1, tier = lo, win = [];
+    quickRounds(records).forEach(function (r) {
+      var n = 0, ok = 0;
+      r.results.forEach(function (x) {
+        var it = m[x.id]; if (!it || it.kind !== kind || x.retry || x.sched || (it.tier || 1) !== tier) { return; }
+        n += 1; if (x.ok) { ok += 1; }
+      });
+      if (!n) { return; }
+      win.push({ n: n, ok: ok });
+      var last2 = win.slice(-2);
+      if (last2.length === 2 && tier > lo && last2.every(function (w) { return w.n >= 2 && w.ok / w.n < TIER_DOWN; })) { tier -= 1; win = []; return; }
+      var k = Math.min(2, win.length), tn = 0, tok = 0, i;
+      for (i = win.length - 1; i >= 0; i--) {
+        tn += win[i].n; tok += win[i].ok;
+        if (win.length - i >= k && tn >= TIER_MIN_ITEMS) { break; }
+      }
+      if (win.length >= 2 && tier < top && tn >= TIER_MIN_ITEMS && tok / tn >= TIER_UP) { tier += 1; win = []; }
+    });
+    return { tier: tier, top: top, window: win };
+  }
+  function tiersOf(records, items) { var o = {}; KINDS.forEach(function (k) { o[k] = tierState(records, items, k).tier; }); return o; }
+  /* One round: half "say it", half situation. In each half about 80% comes from the current tier of that kind and about 20% from the other
+   * tiers (lower ones first: still unseen or due; a higher one only when no lower item is left). Inside the current tier the weakest tag fills
+   * about half (3 of 5 say, 2 of 5 situation = 5 of 10), the rest is interleaved over the other tags. Due items first (most overdue), then new
+   * ones, then the shakiest. rng() in [0,1) breaks ties. weak = { say: tag, situation: tag }, tiers = { say: n, situation: n } (default 1). */
+  function pickRound(items, st, today, weak, rng, n, tiers) {
+    n = n || QUICK_ROUND; tiers = tiers || {};
     function rank(it) {
       var s = st[it.id];
       if (s && s.due <= today) { return [0, s.due, rng()]; }
@@ -137,16 +167,27 @@
     function sorted(list) { return list.map(function (it) { return { it: it, k: rank(it) }; }).sort(function (a, b) { return cmp(a.k, b.k); }).map(function (x) { return x.it; }); }
     var all = [], chosen = {};
     KINDS.forEach(function (kind, ki) {
-      var quota = ki === 0 ? Math.ceil(n / 2) : n - Math.ceil(n / 2), wq = ki === 0 ? Math.ceil(n / 4) : Math.floor(n / 4);
-      var pool = items.filter(function (it) { return it.kind === kind; });
-      var part = sorted(pool.filter(function (it) { return it.tag === weak[kind]; })).slice(0, Math.min(wq, quota));
-      part.forEach(function (it) { chosen[it.id] = true; });
-      var perTag = {};
-      sorted(pool.filter(function (it) { return !chosen[it.id]; })).forEach(function (it) { (perTag[it.tag] = perTag[it.tag] || []).push(it); });
-      var keys = tagsOf(pool, kind).filter(function (t) { return t !== weak[kind] && perTag[t]; });
-      while (part.length < quota && keys.some(function (t) { return perTag[t].length; })) {
-        keys.forEach(function (t) { if (perTag[t].length && part.length < quota) { var it = perTag[t].shift(); chosen[it.id] = true; part.push(it); } });
+      var quota = ki === 0 ? Math.ceil(n / 2) : n - Math.ceil(n / 2), wq = ki === 0 ? Math.ceil(n / 4) : Math.floor(n / 4), cur = tiers[kind] || 1;
+      var pool = items.filter(function (it) { return it.kind === kind; }), part = [];
+      var curPool = pool.filter(function (it) { return (it.tier || 1) === cur; }), othPool = pool.filter(function (it) { return (it.tier || 1) !== cur; });
+      var nOther = othPool.length ? Math.max(1, Math.round(quota * OTHER_SHARE)) : 0;
+      function take(list, count, weakFirst) {
+        var got = [];
+        if (weakFirst) { sorted(list.filter(function (it) { return it.tag === weak[kind] && !chosen[it.id]; })).slice(0, Math.min(wq, count)).forEach(function (it) { chosen[it.id] = true; got.push(it); }); }
+        var perTag = {};
+        sorted(list.filter(function (it) { return !chosen[it.id]; })).forEach(function (it) { (perTag[it.tag] = perTag[it.tag] || []).push(it); });
+        var keys = tagsOf(list, kind).filter(function (t) { return perTag[t] && !(weakFirst && t === weak[kind]); });
+        while (got.length < count && keys.some(function (t) { return perTag[t].length; })) {
+          keys.forEach(function (t) { if (perTag[t].length && got.length < count) { var it = perTag[t].shift(); chosen[it.id] = true; got.push(it); } });
+        }
+        return got;
       }
+      part = take(curPool, quota - nOther, true);
+      var lower = othPool.filter(function (it) { return (it.tier || 1) < cur; }), higher = othPool.filter(function (it) { return (it.tier || 1) > cur; });
+      part = part.concat(take(lower, quota - part.length > nOther ? nOther : quota - part.length, false));
+      if (part.length < quota) { part = part.concat(take(higher, Math.min(nOther, quota - part.length), false)); }
+      if (part.length < quota) { part = part.concat(take(curPool, quota - part.length, false)); }
+      if (part.length < quota) { part = part.concat(take(othPool, quota - part.length, false)); }
       all = all.concat(part);
     });
     var out = [];   // interleave: shuffle order so neither the kind nor the weak tag comes as one block
@@ -157,5 +198,5 @@
   function ladder(records) { return ladderOf(records, 'ladder', LADDER); }
   function menuLadder(records) { return ladderOf(records, 'menu', MENU_LADDER); }
   return { INTERVALS: INTERVALS, LADDER: LADDER, UNLOCK_ACC: UNLOCK_ACC, UNLOCK_SESSIONS: UNLOCK_SESSIONS, MIN_ITEMS: MIN_ITEMS,
-    MASTERED_STREAK: MASTERED_STREAK, KINDS: KINDS, tagStats: tagStats, weakestTag: weakestTag, pickRound: pickRound, QUICK_ROUND: QUICK_ROUND, addDays: addDays, replay: replay, queue: queue, summary: summary, lastAccuracy: lastAccuracy, ladder: ladder, menuLadder: menuLadder, MENU_LADDER: MENU_LADDER };
+    MASTERED_STREAK: MASTERED_STREAK, KINDS: KINDS, tierState: tierState, tiersOf: tiersOf, tagStats: tagStats, weakestTag: weakestTag, pickRound: pickRound, QUICK_ROUND: QUICK_ROUND, addDays: addDays, replay: replay, queue: queue, summary: summary, lastAccuracy: lastAccuracy, ladder: ladder, menuLadder: menuLadder, MENU_LADDER: MENU_LADDER };
 });

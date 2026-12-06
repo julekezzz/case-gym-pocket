@@ -74,7 +74,7 @@
     if (D.menu && D.menu.length) { ladderBlock(box, 'Menu ladder (which areas for which case)', K.menuLadder(h), MENU_TITLE, MENU_HELP, 'start'); }
   }
   function quickLine(h) {
-    return 'One round: 5 "what do you say?" and 5 situation questions, all multiple choice. Weakest now: ' + K.weakestTag(h, D.sit, 'say') + ' (say it) and ' + K.weakestTag(h, D.sit, 'situation') + ' (situation), about half of each round. Misses return in the round and after 1, 3 and 7 days.';
+    return 'One round: 5 "what do you say?" and 5 situation questions, all multiple choice. Weakest now: ' + K.weakestTag(h, D.sit, 'say') + ' (say it) and ' + K.weakestTag(h, D.sit, 'situation') + ' (situation), about half of each round. Level now: say it ' + K.tierState(h, D.sit, 'say').tier + ' of ' + K.tierState(h, D.sit, 'say').top + ', situation ' + K.tierState(h, D.sit, 'situation').tier + ' of ' + K.tierState(h, D.sit, 'situation').top + ' (about 80% of a round is at your level, you move up at 85% over two rounds). Misses return in the round and after 1, 3 and 7 days.';
   }
   function ladderBlock(box, title, lad, titles, help, dropTo) {
     box.appendChild(el('p', 'step', title + ' · now: ' + titles[lad.current]));
@@ -102,7 +102,7 @@
     st = { mode: mode, results: [], idx: 0, t0: Date.now(), tItem: Date.now(), queue: [], answered: false, lad0: isMenu(mode) ? K.menuLadder(h) : K.ladder(h), sm0: K.summary(ids, K.replay(h), today), flagged: {}, studied: {} };
     if (mode === 'quick') {
       if (!sitReady()) { return; }
-      var picked = K.pickRound(D.sit, K.replay(h), today, { say: K.weakestTag(h, D.sit, 'say'), situation: K.weakestTag(h, D.sit, 'situation') }, rng, SESSION_N.quick);
+      var picked = K.pickRound(D.sit, K.replay(h), today, { say: K.weakestTag(h, D.sit, 'say'), situation: K.weakestTag(h, D.sit, 'situation') }, rng, SESSION_N.quick, K.tiersOf(h, D.sit));
       st.queue = picked.map(function (it) { return { id: it.id, retry: false }; });
     } else if (mode === 'review' || mode === 'cards') {
       var q = K.queue(ids, K.replay(h), today), n = SESSION_N[mode];
@@ -210,7 +210,7 @@
         var ok = oi === it.answer;
         record(it.id, ok, cur.retry ? { retry: true } : null);
         Array.prototype.forEach.call(list.children, function (c, p) { c.disabled = true; if (order[p] === it.answer) { c.classList.add('right'); } else if (c === b) { c.classList.add('wrong'); } });
-        explain(f, ok, it.why, it.cite, [!ok && it.why_wrong && it.why_wrong[oi] ? 'Your pick: ' + it.why_wrong[oi] : '', it.sayit ? 'Say it like this (same move, another case: use your own facts): ' + it.sayit : '']);
+        explain(f, ok, it.why, it.cite, [!ok && it.why_wrong && it.why_wrong[oi] ? 'Your pick: ' + it.why_wrong[oi] : '', it.sayit ? 'Say it like this: ' + it.sayit : '']);
         if (!ok && !cur.retry) { var at = Math.min(st.queue.length, st.idx + 4); st.queue.splice(at, 0, { id: it.id, retry: true }); }
         nextBtn(f.foot);
       });
