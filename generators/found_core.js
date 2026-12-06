@@ -98,41 +98,33 @@
     }) };
   }
 
-  /* ---- Quickfire (situation questions, module "quickfire"): schedule shares replay() above (same 1/3/7 day spacing) ---- */
-  var QTYPES = ['structure', 'exhibit', 'math', 'brainstorm', 'synthesis'];
-  var TESTOUT_ACC = 0.85, TESTOUT_MIN = 4, QUICK_ROUND = 10, QUICK_WEAK = 5;
+  /* ---- Quickfire (module "quickfire"): ONE combined multiple-choice round of 10 = 5 "say it" items (tag = moment of a case) + 5 situation items
+   * (tag = style). Multiple choice only: no recall card, no self-grading, no reveal. Schedule shares replay() above (1, 3, 7 days). ---- */
+  var QUICK_ROUND = 10, KINDS = ['say', 'situation'];
   function quickRounds(records) {   // counted rounds only: not early-ended, at least 5 items
     return sortedRecords(records).filter(function (r) { return r.module === MOD_QUICK && Array.isArray(r.results) && r.items >= 5 && !/ended early|demo/.test(r.notes || ''); });
   }
   function byId(items) { var m = {}; items.forEach(function (it) { m[it.id] = it; }); return m; }
-  /* qtype -> { n, ok } over first attempts (retries never count). */
-  function qtypeStats(records, items) {
+  function tagsOf(items, kind) { var seen = {}, out = []; items.forEach(function (it) { if (it.kind === kind && !seen[it.tag]) { seen[it.tag] = true; out.push(it.tag); } }); return out; }
+  /* tag -> { n, ok } over first attempts of items of that kind (retries never count). */
+  function tagStats(records, items, kind) {
     var m = byId(items), out = {};
-    QTYPES.forEach(function (t) { out[t] = { n: 0, ok: 0 }; });
+    tagsOf(items, kind).forEach(function (t) { out[t] = { n: 0, ok: 0 }; });
     quickRounds(records).forEach(function (r) { r.results.forEach(function (x) {
-      var it = m[x.id]; if (!it || x.retry || x.sched || !out[it.qtype]) { return; }
-      out[it.qtype].n += 1; if (x.ok) { out[it.qtype].ok += 1; }
+      var it = m[x.id]; if (!it || it.kind !== kind || x.retry || x.sched || !out[it.tag]) { return; }
+      out[it.tag].n += 1; if (x.ok) { out[it.tag].ok += 1; }
     }); });
     return out;
   }
-  /* The question type to drill hardest: lowest accuracy; types with under 3 answers count as 0.5 so they get tried. */
-  function weakestQtype(records, items) {
-    var st = qtypeStats(records, items), best = null, bestA = 2;
-    QTYPES.forEach(function (t) { var a = st[t].n >= 3 ? st[t].ok / st[t].n : 0.5; if (a < bestA) { bestA = a; best = t; } });
+  /* The moment (say) or style (situation) to drill hardest: lowest accuracy; tags with under 3 answers count as 0.5 so they get tried. */
+  function weakestTag(records, items, kind) {
+    var st = tagStats(records, items, kind), best = null, bestA = 2;
+    Object.keys(st).forEach(function (t) { var a = st[t].n >= 3 ? st[t].ok / st[t].n : 0.5; if (a < bestA) { bestA = a; best = t; } });
     return best;
   }
-  /* lesson id -> true when the latest round with >= 4 first-attempt answers on that lesson scored >= 85% on it. */
-  function testedOut(records, items) {
-    var m = byId(items), out = {};
-    quickRounds(records).forEach(function (r) {
-      var per = {};
-      r.results.forEach(function (x) { var it = m[x.id]; if (!it || x.retry || x.sched) { return; } var p = per[it.lesson] || (per[it.lesson] = { n: 0, ok: 0 }); p.n += 1; if (x.ok) { p.ok += 1; } });
-      Object.keys(per).forEach(function (l) { if (per[l].n >= TESTOUT_MIN) { out[l] = per[l].ok / per[l].n >= TESTOUT_ACC; } });
-    });
-    return out;
-  }
-  /* One round: about half from the weakest question type, the rest interleaved over the others; due items first (most overdue),
-   * then new ones from the easiest tier up, then the shakiest. rng() in [0,1) breaks ties. */
+  /* One round: half "say it", half situation. In each half the weakest tag fills about half (3 of 5 say, 2 of 5 situation = 5 of 10),
+   * the rest is interleaved over the other tags. Due items first (most overdue), then new ones from the easiest tier up, then the shakiest.
+   * rng() in [0,1) breaks ties. weak = { say: tag, situation: tag }. */
   function pickRound(items, st, today, weak, rng, n) {
     n = n || QUICK_ROUND;
     function rank(it) {
@@ -143,15 +135,21 @@
     }
     function cmp(a, b) { for (var i = 0; i < 3; i++) { if (a[i] < b[i]) { return -1; } if (a[i] > b[i]) { return 1; } } return 0; }
     function sorted(list) { return list.map(function (it) { return { it: it, k: rank(it) }; }).sort(function (a, b) { return cmp(a.k, b.k); }).map(function (x) { return x.it; }); }
-    var weakList = sorted(items.filter(function (it) { return it.qtype === weak; })).slice(0, Math.min(QUICK_WEAK, n));
-    var chosen = {}; weakList.forEach(function (it) { chosen[it.id] = true; });
-    var rest = sorted(items.filter(function (it) { return !chosen[it.id]; })), perType = {}, others = [];
-    rest.forEach(function (it) { (perType[it.qtype] = perType[it.qtype] || []).push(it); });
-    var keys = QTYPES.filter(function (t) { return t !== weak && perType[t]; });
-    while (others.length < n - weakList.length && keys.some(function (t) { return perType[t].length; })) {
-      keys.forEach(function (t) { if (perType[t].length && others.length < n - weakList.length) { others.push(perType[t].shift()); } });
-    }
-    var all = weakList.concat(others), out = [];   // interleave: shuffle order so the weak type is not one block
+    var all = [], chosen = {};
+    KINDS.forEach(function (kind, ki) {
+      var quota = ki === 0 ? Math.ceil(n / 2) : n - Math.ceil(n / 2), wq = ki === 0 ? Math.ceil(n / 4) : Math.floor(n / 4);
+      var pool = items.filter(function (it) { return it.kind === kind; });
+      var part = sorted(pool.filter(function (it) { return it.tag === weak[kind]; })).slice(0, Math.min(wq, quota));
+      part.forEach(function (it) { chosen[it.id] = true; });
+      var perTag = {};
+      sorted(pool.filter(function (it) { return !chosen[it.id]; })).forEach(function (it) { (perTag[it.tag] = perTag[it.tag] || []).push(it); });
+      var keys = tagsOf(pool, kind).filter(function (t) { return t !== weak[kind] && perTag[t]; });
+      while (part.length < quota && keys.some(function (t) { return perTag[t].length; })) {
+        keys.forEach(function (t) { if (perTag[t].length && part.length < quota) { var it = perTag[t].shift(); chosen[it.id] = true; part.push(it); } });
+      }
+      all = all.concat(part);
+    });
+    var out = [];   // interleave: shuffle order so neither the kind nor the weak tag comes as one block
     while (all.length) { out.push(all.splice(Math.floor(rng() * all.length), 1)[0]); }
     return out;
   }
@@ -159,5 +157,5 @@
   function ladder(records) { return ladderOf(records, 'ladder', LADDER); }
   function menuLadder(records) { return ladderOf(records, 'menu', MENU_LADDER); }
   return { INTERVALS: INTERVALS, LADDER: LADDER, UNLOCK_ACC: UNLOCK_ACC, UNLOCK_SESSIONS: UNLOCK_SESSIONS, MIN_ITEMS: MIN_ITEMS,
-    MASTERED_STREAK: MASTERED_STREAK, QTYPES: QTYPES, qtypeStats: qtypeStats, weakestQtype: weakestQtype, testedOut: testedOut, pickRound: pickRound, QUICK_ROUND: QUICK_ROUND, QUICK_TESTOUT: TESTOUT_ACC, addDays: addDays, replay: replay, queue: queue, summary: summary, lastAccuracy: lastAccuracy, ladder: ladder, menuLadder: menuLadder, MENU_LADDER: MENU_LADDER };
+    MASTERED_STREAK: MASTERED_STREAK, KINDS: KINDS, tagStats: tagStats, weakestTag: weakestTag, pickRound: pickRound, QUICK_ROUND: QUICK_ROUND, addDays: addDays, replay: replay, queue: queue, summary: summary, lastAccuracy: lastAccuracy, ladder: ladder, menuLadder: menuLadder, MENU_LADDER: MENU_LADDER };
 });

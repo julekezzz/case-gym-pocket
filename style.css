@@ -291,6 +291,8 @@ body.found-open { overflow: hidden; overscroll-behavior: none; }
 .found-foot .big { width: 100%; min-height: 56px; }
 .found-q { font-size: 1.15rem; line-height: 1.4; margin: 4px 0 10px; overflow-wrap: anywhere; }
 .found-line { font-style: italic; }
+.found-sit { font-size: 1.05rem; }
+.found-ask { font-weight: 700; margin: 4px 0 10px; font-size: 1.05rem; line-height: 1.4; overflow-wrap: anywhere; }
 .found-opts { display: grid; gap: 8px; }
 .found-opt { width: 100%; min-height: 52px; text-align: left; white-space: normal; overflow-wrap: anywhere; font-size: 1rem; line-height: 1.35; padding: 8px 12px; }
 .found-opt.right { border-color: var(--good); background: var(--good-bg); color: var(--text); opacity: 1; }
