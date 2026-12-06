@@ -309,3 +309,7 @@ body.found-open { overflow: hidden; overscroll-behavior: none; }
 .found-study-title { margin: 6px 0 4px; }
 .found-study { margin: 6px 0 0; padding-left: 20px; font-size: 1rem; }
 .found-study li { margin: 8px 0; overflow-wrap: anywhere; }
+
+.found-table { width: 100%; border-collapse: collapse; margin: 4px 0 10px; font-size: 0.95rem; }
+.found-table th, .found-table td { border: 1px solid var(--line); padding: 6px 8px; text-align: left; overflow-wrap: anywhere; }
+.found-table th { font-weight: 600; background: var(--panel); }

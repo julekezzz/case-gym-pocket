@@ -40,7 +40,9 @@
   function load(key, fallback) {
     try { var v = window.localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch (e) { return fallback; }
   }
+  var demo = false, demoSnap = null, demoMode = false;   // Demo (not saved): nothing is written to the browser, state is restored at the end
   function save(key, value) {
+    if (demo) { return false; }
     try { window.localStorage.setItem(key, JSON.stringify(value)); return true; } catch (e) { return false; }
   }
 
@@ -335,7 +337,7 @@
         card.appendChild(el('p', 'muted small', 'Cards: ' + ec.fresh + ' new · ' + ec.learning + ' learning · ' + ec.known + ' known. New cards are shown first (unscored) and quizzed from the next session.'));
       }
       if (!m.selfGraded) { card.appendChild(el('p', 'muted small', lastRoundText(m.key) + (s.queue.length ? ' · ' + s.queue.length + ' item type(s) queued for re-serve' : ''))); }
-      var go = el('button', 'primary', 'Start');
+      var go = el('button', 'primary', demoMode ? 'Start demo' : 'Start');
       go.type = 'button';
       go.onclick = function () { startSprint(m.key); };
       card.appendChild(go);
@@ -345,6 +347,9 @@
     $('mode-time').classList.toggle('on', prefs.mode === 'time');
     $('n-items').disabled = prefs.mode !== 'items';
     $('n-items').value = prefs.n[lastModule] || moduleInfo(lastModule).defaultN;
+    var db = $('demo');
+    db.textContent = demoMode ? 'on' : 'off';
+    db.setAttribute('aria-pressed', demoMode ? 'true' : 'false');
     var pb = $('pressure');
     pb.textContent = prefs.pressure ? 'on' : 'off';
     pb.setAttribute('aria-pressed', prefs.pressure ? 'true' : 'false');
@@ -421,14 +426,16 @@
 
   function startSprint(mod, skipStudy) {
     if (!G[mod] || !C) { alert('Generators did not load (../generators/*.js).'); return; }
+    if (demoMode) { skipStudy = true; }
     if (mod === 'anchors' && !skipStudy && G.anchors.studyCards) { return startAnchors(); }
+    demo = demoMode; demoSnap = demo ? JSON.stringify(state) : null;
     lastModule = prefs.last = mod;
     var n = parseInt($('n-items').value, 10);
     if (!(n >= 3 && n <= 60)) { n = moduleInfo(mod).defaultN; }
     prefs.n[mod] = n;
     savePrefs();
     run = {
-      mod: mod, gen: G[mod], rng: C.mulberry32(C.randomSeed()), mode: prefs.mode, n: n, pressure: prefs.pressure,
+      demo: demo, mod: mod, gen: G[mod], rng: C.mulberry32(C.randomSeed()), mode: prefs.mode, n: n, pressure: prefs.pressure,
       started: Date.now(), levelStart: state[mod].level, levelChanges: [], results: [], item: null, phase: null,
       itemStart: 0, setupChoice: null, value: NaN, tag: null, timeUp: false, lastIds: {}, placement: null, placementRun: false
     };
@@ -853,7 +860,7 @@
     var done = run.results.length;
     var itemNo = Math.min(done + (run.phase === 'feedback' ? 0 : 1), run.n);
     $('btn-end').textContent = isTouch() ? 'Leave' : 'End';
-    if (isTouch()) { $('run-progress').textContent = run.mode === 'items' ? itemNo + '/' + run.n : String(done); return; }
+    if (isTouch()) { $('run-progress').textContent = (run.mode === 'items' ? itemNo + '/' + run.n : String(done)) + (run.demo ? ' · demo' : ''); return; }
     $('run-progress').textContent = run.mode === 'items' ? 'Item ' + Math.min(done + (run.phase === 'feedback' ? 0 : 1), run.n) + ' / ' + run.n
       : done + ' done';
   }
@@ -920,10 +927,11 @@
     if (!run) { return; }
     if (tick) { clearInterval(tick); tick = null; }
     var r = run;
+    r.demo = demo;
     if (r.autoTimer) { clearTimeout(r.autoTimer); }
     $('pause').hidden = true;
     run = null;
-    if (!r.results.length) { show('home'); renderHome(); return; }
+    if (!r.results.length) { endDemo(); show('home'); renderHome(); return; }
     var items = r.results.length, correct = r.results.filter(function (x) { return x.ok; }).length;
     var secs = r.results.reduce(function (a, x) { return a + x.seconds; }, 0);
     var tags = {};
@@ -972,8 +980,15 @@
     };
     renderSummary(rec, r);
     show('summary');
+    if (r.demo) { endDemo(); $('sum-saved').textContent = 'Demo: nothing was saved. It is not in the sync code and counts for no level.'; return; }
     $('sum-saved').textContent = 'Saving…';
     persistSummary(rec, function (msg) { $('sum-saved').textContent = msg; renderConn(); });
+  }
+
+  function endDemo() {
+    if (!demo) { return; }
+    try { state = JSON.parse(demoSnap) || {}; } catch (e) { /* keep */ }
+    demo = false; demoSnap = null;
   }
 
   function stat(label, value) {
@@ -1273,6 +1288,7 @@
     if (n >= 3 && n <= 60) { prefs.n[lastModule] = n; savePrefs(); }
   });
   $('pressure').onclick = function () { prefs.pressure = !prefs.pressure; savePrefs(); renderHome(); };
+  $('demo').onclick = function () { demoMode = !demoMode; renderHome(); };
   $('autoadv').onclick = function () { prefs.auto = !prefs.auto; savePrefs(); renderHome(); };
   $('btn-export').onclick = exportJson;
   $('btn-code').onclick = exportCode;
@@ -1296,7 +1312,7 @@
   }
   if (window.GymFound) {
     GymFound.init({ el: el, today: today, history: function () { var h = load(KEY_HISTORY, []); return Array.isArray(h) ? h : []; },
-      persist: function (rec, cb) { persistSummary(rec, cb || function () {}); }, conn: renderConn, home: function () { show('home'); renderHome(); },
+      persist: function (rec, cb) { if (demoMode) { (cb || function () {})('Demo: nothing was saved. It is not in the sync code and counts for no level.'); return; } persistSummary(rec, cb || function () {}); }, conn: renderConn, home: function () { show('home'); renderHome(); },
       rng: function () { return C.mulberry32(C.randomSeed()); },
       newId: function (mod) { return 'gym-' + mod + '-' + new Date().getTime().toString(36) + '-' + C.uid(C.mulberry32(C.randomSeed())).slice(0, 4); } });
   }

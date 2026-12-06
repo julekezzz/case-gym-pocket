@@ -5,13 +5,13 @@
   'use strict';
   var G = window.GymGen || {}, D = G.foundations, K = G.foundcore;
   var host = null, st = null;   // host hooks, run state
-  var SESSION_N = { review: 15, cards: 15, spot: 8, choose: 8, complete: 5, type: 10, buckets: 6, subs: 8, start: 6 };
-  var MENU_TITLE = { type: 'Type', buckets: 'Buckets', subs: 'Sub-buckets', start: 'Start', produce: 'Produce' };
+  var SESSION_N = { quick: 10, review: 15, cards: 15, spot: 8, choose: 8, complete: 5, type: 10, buckets: 6, subs: 8, start: 6 };
+  var MENU_TITLE = { type: 'Type', buckets: 'Areas', subs: 'Sub-areas', start: 'Start', produce: 'Produce' };
   var MENU_HELP = {
     type: 'Read a short prompt and tap the case type.',
-    buckets: 'Tick the buckets that fit this client; leave out the ones that do not.',
-    subs: 'One bucket: pick the best sub-buckets for this client.',
-    start: 'Pick the hypothesis, then the bucket you start with.',
+    buckets: 'Tick the areas that fit this client; leave out the ones that do not.',
+    subs: 'One area: pick the best sub-areas for this client.',
+    start: 'Pick the hypothesis, then the area you start with.',
     produce: 'The full opening, out loud at home: /drill structure opening in Claude Code (typed when away).'
   };
   var TYPES = [['profit', 'Profit fell'], ['growth', 'Grow / enter / launch'], ['invest', 'Invest / acquire'], ['price', 'Pricing'], ['operations', 'Operations'], ['impact', 'Public / social impact']];
@@ -42,7 +42,13 @@
   function rngNew() { return host.rng(); }
   function ready() { return !!(D && K && D.items && D.items.length); }
   function history() { return host.history(); }
-  function itemById(id) { for (var i = 0; i < D.items.length; i++) { if (D.items[i].id === id) { return D.items[i]; } } return null; }
+  function itemById(id) {
+    for (var i = 0; i < D.items.length; i++) { if (D.items[i].id === id) { return D.items[i]; } }
+    var sit = D.sit || [];
+    for (var j = 0; j < sit.length; j++) { if (sit[j].id === id) { return sit[j]; } }
+    return null;
+  }
+  function sitReady() { return !!(D && K && D.sit && D.sit.length); }
 
   // ---- home card -----------------------------------------------------------------------------------
   function renderCard() {
@@ -62,9 +68,14 @@
     var row = el('div', 'found-row');
     row.appendChild(btn(sm.due ? 'Review (' + sm.due + ' due)' : 'Start review', 'primary', function () { start('review'); }));
     row.appendChild(btn('Flashcards', null, function () { start('cards'); }));
+    if (sitReady()) { box.appendChild(el('p', 'step', 'Quickfire: real situations, not definitions')); box.appendChild(el('p', 'muted small', quickLine(h))); var qr = el('div', 'found-row'); qr.appendChild(btn('Quickfire (10 questions)', 'primary', function () { start('quick'); })); box.appendChild(qr); }
     box.appendChild(row);
     ladderBlock(box, 'Openings ladder', lad, LADDER_TITLE, LADDER_HELP, 'complete');
-    if (D.menu && D.menu.length) { ladderBlock(box, 'Menu ladder (which buckets for which case)', K.menuLadder(h), MENU_TITLE, MENU_HELP, 'start'); }
+    if (D.menu && D.menu.length) { ladderBlock(box, 'Menu ladder (which areas for which case)', K.menuLadder(h), MENU_TITLE, MENU_HELP, 'start'); }
+  }
+  function quickLine(h) {
+    var to = K.testedOut(h, D.sit), n = Object.keys(to).filter(function (l) { return to[l]; }).length, w = K.weakestQtype(h, D.sit);
+    return 'Weakest type now: ' + w + ' (half of each round). Lessons tested out: ' + n + '. Score 85% or more on a lesson\'s questions and it leaves your daily plan. Misses return in the round and after 1, 3 and 7 days.';
   }
   function ladderBlock(box, title, lad, titles, help, dropTo) {
     box.appendChild(el('p', 'step', title + ' · now: ' + titles[lad.current]));
@@ -90,7 +101,11 @@
     if (!ready()) { return; }
     var rng = rngNew(), h = history(), today = host.today(), ids = D.items.map(function (x) { return x.id; });
     st = { mode: mode, results: [], idx: 0, t0: Date.now(), tItem: Date.now(), queue: [], answered: false, lad0: isMenu(mode) ? K.menuLadder(h) : K.ladder(h), sm0: K.summary(ids, K.replay(h), today), flagged: {}, studied: {} };
-    if (mode === 'review' || mode === 'cards') {
+    if (mode === 'quick') {
+      if (!sitReady()) { return; }
+      var picked = K.pickRound(D.sit, K.replay(h), today, K.weakestQtype(h, D.sit), rng, SESSION_N.quick);
+      st.queue = picked.map(function (it) { return { id: it.id, retry: false }; });
+    } else if (mode === 'review' || mode === 'cards') {
       var q = K.queue(ids, K.replay(h), today), n = SESSION_N[mode];
       var pickIds = q.due.slice(0, n);
       if (pickIds.length < n) { pickIds = pickIds.concat(q.fresh.slice(0, n - pickIds.length)); }
@@ -139,7 +154,7 @@
   function studyMark(key) { var v = studySeen(); v[key] = host.today(); try { localStorage.setItem(STUDY_KEY, JSON.stringify(v)); } catch (e) { /* private mode: the card just shows again */ } }
   function studyFor(cur) {   // the card this question needs and has not shown yet, or null
     var S = D.study || {}, key, src, lang;
-    if (cur.id) { var it = itemById(cur.id); key = 'f:' + it.topic + ':' + it.lang; src = (S.foundations || {})[it.topic]; lang = it.lang; }
+    if (cur.id) { var it = itemById(cur.id); if (it.qtype) { return null; } key = 'f:' + it.topic + ':' + it.lang; src = (S.foundations || {})[it.topic]; lang = it.lang; }
     else if (cur.menu) { lang = cur.menu.lang; key = 'm:' + st.mode + ':' + lang; src = (S.menu || {})[st.mode]; }
     else { return null; }
     var card = src && (src[lang] || src.en);
@@ -162,11 +177,11 @@
     if (st.idx >= st.queue.length) { return endSession(false); }
     var cur = st.queue[st.idx];
     if (!cur.retry) { var sc = studyFor(cur); if (sc) { return renderStudy(sc); } }
-    if (st.mode === 'review') { renderMc(cur); } else if (st.mode === 'cards') { renderCardFace(cur); } else if (st.mode === 'spot') { renderSpot(cur); } else if (st.mode === 'choose') { renderChoose(cur); } else if (st.mode === 'type') { renderType(cur); } else if (st.mode === 'buckets') { renderPick(cur, 'b'); } else if (st.mode === 'subs') { renderPick(cur, 's'); } else if (st.mode === 'start') { renderStart(cur); } else { renderComplete(cur); }
+    if (st.mode === 'review' || st.mode === 'quick') { renderMc(cur); } else if (st.mode === 'cards') { renderCardFace(cur); } else if (st.mode === 'spot') { renderSpot(cur); } else if (st.mode === 'choose') { renderChoose(cur); } else if (st.mode === 'type') { renderType(cur); } else if (st.mode === 'buckets') { renderPick(cur, 'b'); } else if (st.mode === 'subs') { renderPick(cur, 's'); } else if (st.mode === 'start') { renderStart(cur); } else { renderComplete(cur); }
   }
   function progressText() {
-    var n = scored().length + 1, t = st.mode === 'review' || st.mode === 'cards' ? st.queue.filter(function (q) { return !q.retry; }).length : total();
-    return Math.min(n, t) + ' / ' + t + ' · ' + (st.mode === 'review' ? 'Review' : st.mode === 'cards' ? 'Flashcards' : titleOf(st.mode));
+    var n = scored().length + 1, t = st.mode === 'review' || st.mode === 'cards' || st.mode === 'quick' ? st.queue.filter(function (q) { return !q.retry; }).length : total();
+    return Math.min(n, t) + ' / ' + t + ' · ' + (st.mode === 'review' ? 'Review' : st.mode === 'quick' ? 'Quickfire' : st.mode === 'cards' ? 'Flashcards' : titleOf(st.mode));
   }
   function nextBtn(foot, label) {
     var b = btn(label || 'Next', 'big found-next', function () { st.idx += 1; render(); });
@@ -183,8 +198,9 @@
   // ---- multiple choice (review) --------------------------------------------------------------------
   function renderMc(cur) {
     var it = itemById(cur.id), f = frame(progressText()), rng = rngNew();
-    f.mid.appendChild(el('p', 'found-topic muted small', (TOPIC_LABEL[it.topic] || it.topic) + (it.lang === 'nl' ? ' · NL' : '') + (cur.retry ? ' · second try' : '')));
+    f.mid.appendChild(el('p', 'found-topic muted small', (it.qtype ? it.qtype + ' · lesson ' + it.lesson : (TOPIC_LABEL[it.topic] || it.topic)) + (it.lang === 'nl' ? ' · NL' : '') + (cur.retry ? ' · second try' : '')));
     f.mid.appendChild(el('p', 'found-q', it.q));
+    if (it.table) { f.mid.appendChild(sitTable(it.table)); }
     var order = shuffle([0, 1, 2, 3], rng), list = el('div', 'found-opts');
     order.forEach(function (oi, pos) {
       var b = btn(String.fromCharCode(65 + pos) + '. ' + it.options[oi], 'found-opt', function () {
@@ -200,6 +216,13 @@
       list.appendChild(b);
     });
     f.mid.appendChild(list);
+  }
+  function sitTable(t) {
+    var tb = el('table', 'found-table'), hr = el('tr');
+    (t.head || []).forEach(function (c) { hr.appendChild(el('th', null, String(c))); });
+    tb.appendChild(hr);
+    (t.rows || []).forEach(function (r) { var tr = el('tr'); r.forEach(function (c) { tr.appendChild(el('td', null, String(c))); }); tb.appendChild(tr); });
+    return tb;
   }
   function explain(f, ok, why, cite, notes) {
     var box = el('div', 'found-explain ' + (ok ? 'good' : 'bad'));
@@ -297,10 +320,10 @@
   }
   function renderPick(cur, kind) {   // 'b' = tick the buckets, 's' = pick the sub-buckets of one bucket
     var m = cur.menu, f = frame(progressText()), labels, right, need, why, ww;
-    if (kind === 'b') { ww = function (i) { return i >= 4 ? (m.buckets_why_wrong || [])[i - 4] : ''; }; labels = m.buckets.right.concat(m.buckets.wrong); right = m.buckets.right.map(function (_, i) { return i; }); why = m.buckets_why; need = 'Tick every bucket that fits; leave out the rest.'; }
-    else { ww = function (i) { return (m.sub.why_wrong || [])[i]; }; labels = m.sub.options; right = m.sub.best; why = m.sub.why; need = 'Pick the ' + right.length + ' best sub-buckets for this client.'; }
+    if (kind === 'b') { ww = function (i) { return i >= 4 ? (m.buckets_why_wrong || [])[i - 4] : ''; }; labels = m.buckets.right.concat(m.buckets.wrong); right = m.buckets.right.map(function (_, i) { return i; }); why = m.buckets_why; need = 'Tick every area that fits; leave out the rest.'; }
+    else { ww = function (i) { return (m.sub.why_wrong || [])[i]; }; labels = m.sub.options; right = m.sub.best; why = m.sub.why; need = 'Pick the ' + right.length + ' best sub-areas for this client.'; }
     f.mid.appendChild(el('p', 'found-prompt', m.prompt));
-    f.mid.appendChild(el('p', 'step', kind === 'b' ? need : 'Bucket: ' + m.sub.bucket + '. ' + need));
+    f.mid.appendChild(el('p', 'step', kind === 'b' ? need : 'Area: ' + m.sub.bucket + '. ' + need));
     var order = shuffle(labels.map(function (_, i) { return i; }), rngNew()), list = el('div', 'found-opts'), chosen = {};
     order.forEach(function (oi) {
       var b = btn(labels[oi], 'found-opt', function () {
@@ -331,7 +354,7 @@
   function renderStart(cur) {
     var m = cur.menu, f = frame(progressText()), h = cur.part === 'h', S = m.start;
     f.mid.appendChild(el('p', 'found-prompt', m.prompt));
-    f.mid.appendChild(el('p', 'step', h ? 'Pick the hypothesis' : 'Pick the bucket you start with'));
+    f.mid.appendChild(el('p', 'step', h ? 'Pick the hypothesis' : 'Pick the area you start with'));
     var opts = h ? S.hyp_options : S.start_options, right = h ? S.hyp_answer : S.start_answer, why = h ? S.hyp_why : S.start_why, wws = h ? S.hyp_why_wrong : S.start_why_wrong;
     var order = shuffle(opts.map(function (_, i) { return i; }), rngNew()), list = el('div', 'found-opts');
     order.forEach(function (oi, pos) {
@@ -432,7 +455,7 @@
     if (!res.length) { return closeView(); }
     var real = res.filter(function (r) { return !r.retry; }), items = real.length, correct = real.filter(function (r) { return r.ok; }).length;
     var secs = Math.round((Date.now() - s.t0) / 100) / 10;
-    var modName = s.mode === 'review' ? 'foundations' : s.mode === 'cards' ? 'foundations-cards' : modFor(s.mode);
+    var modName = s.mode === 'quick' ? 'quickfire' : s.mode === 'review' ? 'foundations' : s.mode === 'cards' ? 'foundations-cards' : modFor(s.mode);
     var rec = { id: host.newId(modName), date: host.today(), module: modName, items: items, correct: correct, seconds: secs, accuracy: items ? Math.round(correct / items * 1000) / 1000 : 0,
       results: res.map(function (r) { var o = { id: r.id, ok: r.ok, s: r.s }; if (r.retry) { o.retry = true; } if (r.self) { o.self = true; } if (r.typed) { o.typed = r.typed; } return o; }),
       source: 'pocket' };
@@ -440,22 +463,30 @@
     host.persist(rec, function (msg) { var n = $('found-saved'); if (n) { n.textContent = msg; } host.conn(); });
     summary(s, rec, items, correct);
   }
+  function quickSummary(f, s, acc) {
+    var per = {};
+    s.results.forEach(function (r) { if (r.retry) { return; } var it = itemById(r.id); if (!it) { return; } var p = per[it.lesson] || (per[it.lesson] = { n: 0, ok: 0 }); p.n += 1; if (r.ok) { p.ok += 1; } });
+    var lines = Object.keys(per).sort().filter(function (l) { return per[l].n >= 4; }).map(function (l) { var a = per[l].ok / per[l].n; return 'Lesson ' + l + ': ' + per[l].ok + '/' + per[l].n + (a >= K.QUICK_TESTOUT ? ' · tested out' : ' · stays on your plan'); });
+    f.mid.appendChild(el('p', acc >= 0.85 ? 'verdict good' : 'verdict', acc >= 0.85 ? 'At or above 85%.' : 'Under 85%. Misses come back after 1, 3 and 7 days; another round now helps.'));
+    f.mid.appendChild(el('p', 'muted small', lines.length ? lines.join(' · ') : 'A lesson is tested out with 4 or more of its questions in one round at 85% or more.'));
+  }
   function summary(s, rec, items, correct) {
     var f = frame('Summary');
-    f.mid.appendChild(el('h2', null, (s.mode === 'review' ? 'Review' : s.mode === 'cards' ? 'Flashcards' : titleOf(s.mode)) + ': ' + correct + ' / ' + items + (items ? ' (' + Math.round(correct / items * 100) + '%)' : '')));
+    f.mid.appendChild(el('h2', null, (s.mode === 'quick' ? 'Quickfire' : s.mode === 'review' ? 'Review' : s.mode === 'cards' ? 'Flashcards' : titleOf(s.mode)) + ': ' + correct + ' / ' + items + (items ? ' (' + Math.round(correct / items * 100) + '%)' : '')));
     var acc = items ? correct / items : 0;
     if (s.mode === 'review') { f.mid.appendChild(el('p', acc >= 0.9 ? 'verdict good' : 'verdict', acc >= 0.9 ? 'At or above the 90% goal.' : 'The goal is 90% or more. Misses return after 1, 3 and 7 days; do another round now.')); }
     if (s.mode === 'cards') { f.mid.appendChild(el('p', 'muted small', 'Self-graded: it feeds the review schedule, not your accuracy.')); }
+    if (s.mode === 'quick') { quickSummary(f, s, acc); }
     var h = history(), lad = isMenu(s.mode) ? K.menuLadder(h) : K.ladder(h);
     if (lad.unlocked > s.lad0.unlocked) { f.mid.appendChild(el('p', 'verdict good', 'Unlocked: ' + titleOf(lad.current) + '.')); }
     else if (isLadder(s.mode)) {
       f.mid.appendChild(el('p', 'muted small', acc >= K.UNLOCK_ACC ? 'That session counts toward unlocking the next level (needs 2 in a row at 85% or more).' : 'Below 85%: no progress toward the next level this time.'));
     }
     var missed = s.results.filter(function (r) { return !r.ok && !r.retry; });
-    if (missed.length && (s.mode === 'review' || s.mode === 'cards')) {
+    if (missed.length && (s.mode === 'review' || s.mode === 'cards' || s.mode === 'quick')) {
       f.mid.appendChild(el('p', 'step', 'To revisit'));
       var ol = el('ul', 'found-miss');
-      missed.forEach(function (r) { var it = itemById(r.id); if (it) { ol.appendChild(el('li', null, it.q + ' → ' + it.options[it.answer])); } });
+      missed.forEach(function (r) { var it = itemById(r.id); if (it) { ol.appendChild(el('li', null, (it.qtype ? it.options[it.answer] : it.q + ' → ' + it.options[it.answer]))); } });
       f.mid.appendChild(ol);
     }
     var saved = el('p', 'hint'); saved.id = 'found-saved'; saved.textContent = 'Saving…'; f.mid.appendChild(saved);
