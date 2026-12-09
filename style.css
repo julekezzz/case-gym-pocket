@@ -315,3 +315,20 @@ body.found-open { overflow: hidden; overscroll-behavior: none; }
 .found-table { width: 100%; border-collapse: collapse; margin: 4px 0 10px; font-size: 0.95rem; }
 .found-table th, .found-table td { border: 1px solid var(--line); padding: 6px 8px; text-align: left; overflow-wrap: anywhere; }
 .found-table th { font-weight: 600; background: var(--panel); }
+
+/* Quickfire first on the home screen (the one big button), upload status, Settings */
+.found-card .quick-go { align-self: stretch; width: 100%; min-height: 72px; font-size: 1.5rem; font-weight: 800; border-radius: var(--radius); margin: 0 0 4px; }
+.found-card .quick-level { color: var(--text); font-size: .95rem; font-weight: 600; margin: 4px 0 2px; }
+.uprow { display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch; margin: 0 0 12px; }
+.uprow button { min-height: 44px; }
+.upstat { flex: 1 1 100%; text-align: left; background: var(--panel); border: 1px solid var(--line); font-size: .95rem; }
+.upstat.ok { border-color: var(--good); color: var(--good); }
+.upstat.waiting, .upstat.offline, .upstat.uploading, .upstat.notoken { border-color: var(--warn); color: var(--warn); }
+.upstat.failed, .upstat.auth { border-color: var(--bad); color: var(--bad); background: var(--bad-bg); font-weight: 700; }
+.uprow .quiet { flex: 1 1 40%; }
+.warnbox { border: 2px solid var(--warn); background: var(--warn-bg); color: var(--warn); border-radius: var(--radius); padding: 12px; font-weight: 700; margin: 8px 0 14px; }
+.setrow { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; }
+.setrow input, .setrow select { min-height: 48px; font-size: 16px; padding: 8px 12px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--panel); color: var(--text); width: 100%; }
+#view-settings .row button { min-height: 48px; }
+.setrow select, .setrow input { min-height: 48px; font-size: 17px; }
+#view-settings select#set-label, #view-settings select#set-days { min-height: 48px; height: 48px; font-size: 17px; }

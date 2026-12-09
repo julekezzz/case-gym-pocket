@@ -51,27 +51,24 @@
   function sitReady() { return !!(D && K && D.sit && D.sit.length); }
 
   // ---- home card -----------------------------------------------------------------------------------
+  /* Home: ONLY Quickfire is reachable from the UI (standing preference, 9 Dec 2026: no meta questions, no review, no flashcards, no ladders).
+   * The review, flashcard, ladder and menu code below stays, but nothing on screen starts it. */
   function renderCard() {
     var box = $('found-card');
     if (!box) { return; }
     clear(box);
-    if (!ready()) { box.hidden = true; return; }
+    if (!sitReady()) { box.hidden = true; return; }
     box.hidden = false;
-    var h = history(), ids = D.items.map(function (x) { return x.id; });
-    var sm = K.summary(ids, K.replay(h), host.today()), lad = K.ladder(h), acc = K.lastAccuracy(h);
-    var head = el('div', 'module-head');
-    head.appendChild(el('strong', null, 'H. Foundations'));
-    box.appendChild(head);
-    box.appendChild(el('p', 'muted small', 'The map before the details: questions first, then gradual production. Spaced review: misses come back in the session and after 1, 3 and 7 days.'));
-    box.appendChild(el('p', 'found-due', 'Due today: ' + sm.due + ' · New: ' + sm.fresh + ' · Mastered: ' + sm.mastered + '/' + sm.total +
-      (acc !== null ? ' · Last session: ' + Math.round(acc * 100) + '%' : '')));
-    var row = el('div', 'found-row');
-    row.appendChild(btn(sm.due ? 'Review (' + sm.due + ' due)' : 'Start review', 'primary', function () { start('review'); }));
-    row.appendChild(btn('Flashcards', null, function () { start('cards'); }));
-    if (sitReady()) { box.appendChild(el('p', 'step', 'Quickfire: real situations, not definitions')); box.appendChild(el('p', 'muted small', quickLine(h))); var qr = el('div', 'found-row'); qr.appendChild(btn('Quickfire (10 questions)', 'primary', function () { start('quick'); })); box.appendChild(qr); }
-    box.appendChild(row);
-    ladderBlock(box, 'Openings ladder', lad, LADDER_TITLE, LADDER_HELP, 'complete');
-    if (D.menu && D.menu.length) { ladderBlock(box, 'Menu ladder (which areas for which case)', K.menuLadder(h), MENU_TITLE, MENU_HELP, 'start'); }
+    var h = history();
+    var go = btn('Quickfire (10 questions)', 'primary quick-go', function () { start('quick'); });
+    go.id = 'quickfire-go';
+    box.appendChild(go);
+    box.appendChild(el('p', 'quick-level', quickLevel(h)));
+    box.appendChild(el('p', 'muted small', 'Real situations, multiple choice: what to say, what to ask, which areas, what the data shows. Misses come back later.'));
+  }
+  function quickLevel(h) {
+    var s = K.tierState(h, D.sit, 'say'), t = K.tierState(h, D.sit, 'situation');
+    return 'Level now: say it ' + s.tier + ' of ' + s.top + ' · situation ' + t.tier + ' of ' + t.top + ' · weakest: ' + K.weakestTag(h, D.sit, 'say') + ' / ' + K.weakestTag(h, D.sit, 'situation');
   }
   function quickLine(h) {
     return 'One round: 5 "what do you say?" and 5 situation questions, all multiple choice. Weakest now: ' + K.weakestTag(h, D.sit, 'say') + ' (say it) and ' + K.weakestTag(h, D.sit, 'situation') + ' (situation), about half of each round. Level now: say it ' + K.tierState(h, D.sit, 'say').tier + ' of ' + K.tierState(h, D.sit, 'say').top + ', situation ' + K.tierState(h, D.sit, 'situation').tier + ' of ' + K.tierState(h, D.sit, 'situation').top + ' (about 80% of a round is at your level, you move up at 85% over two rounds). Misses return in the round and after 1, 3 and 7 days.';
@@ -502,6 +499,7 @@
     init: function (hooks) { host = hooks; },
     renderCard: function () { if (host) { renderCard(); } },
     study: study,
+    startQuickfire: function () { start('quick'); },
     _start: function (m) { start(m); }
   };
 })();

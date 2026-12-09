@@ -211,16 +211,78 @@
   /* Store locally always; send to the server when it is there, else keep it pending for later. */
   function persistSummary(rec, cb) {
     addHistory(rec);
+    if (POCKET && U) {   // every finished round goes into the outbox, then up to the results repo when online
+      U.add(rec);
+      renderUpload();
+      U.flush().then(renderUpload);
+      return cb('Saved on this device. ' + (U.hasToken() ? 'Uploading to your results repo\u2026 (status on the home screen)' : 'Upload is not set up yet (Settings); until then use Export a sync code (Results and backup).'));
+    }
     if (!server.up) { addPending(rec); return cb(POCKET ? 'Saved in this browser. Export a sync code (Results and backup) to bring it home.' : viaServer() ? 'Server not reachable: saved in this browser; it will be sent next time.' : 'Opened as a file: saved in this browser. Use Export JSON to back it up.'); }
     postRecord(rec).then(function () { cb('Logged to gym_log.jsonl.'); })
       .catch(function (e) { addPending(rec); cb('The server refused the record (' + e.message + '). Saved in this browser instead.'); });
+  }
+
+  // ---- automatic upload (pocket only): outbox, status, settings ---------------------------------------------------
+  var U = null;
+  if (POCKET && window.GymUpload) {
+    try {
+      U = GymUpload.create({ storage: window.localStorage, fetch: function (u, o) { return window.fetch(u, o); },
+        online: function () { return navigator.onLine !== false; }, hostname: window.location.hostname });
+    } catch (e) { U = null; }
+  }
+  function renderUpload() {
+    $('upload-row').hidden = !U;
+    if (!U) { return; }
+    var s = U.status(), b = $('upload-status');
+    b.textContent = s.text;
+    b.className = 'upstat ' + s.kind;
+    $('btn-upload-now').hidden = !(U.hasToken() && s.n > 0) || s.kind === 'auth';
+    $('btn-upload-now').disabled = s.kind === 'uploading';
+    if (!$('view-settings').hidden) { renderSettings(); }
+    if (POCKET && U) { $('data-status').textContent = s.text + '.'; }
+  }
+  function uploadNow() { if (U) { U.flush().then(renderUpload); renderUpload(); } }
+  function renderSettings() {
+    if (!U) { return; }
+    var ex = U.expiry();
+    $('set-status').textContent = U.status().text + (ex && !ex.expired ? ' \u00b7 key valid until ' + ex.date + (ex.soon ? ' (soon: renew it)' : '') : '');
+    $('set-masked').textContent = U.hasToken() ? 'Token saved: ' + U.maskedToken() : 'No token saved on this device.';
+    $('set-label').value = U.label();
+  }
+  function setMsg(t, bad) { var m = $('set-msg'); m.textContent = t; m.className = 'verdict ' + (bad ? 'bad' : 'good'); }
+  function openSettings() { show('settings'); renderSettings(); setMsg('', false); }
+  function wireUpload() {
+    $('btn-upload-now').onclick = uploadNow;
+    $('btn-set-upload').onclick = function () { setMsg('Uploading\u2026', false); U.flush().then(function (s) { renderUpload(); setMsg(s.text, s.kind === 'auth' || s.kind === 'failed'); }); };
+    $('btn-settings').onclick = openSettings;
+    $('upload-status').onclick = function () { var k = U.status().kind; if (k === 'auth' || k === 'notoken') { openSettings(); } else { uploadNow(); } };
+    $('btn-set-back').onclick = function () { show('home'); renderHome(); };
+    $('set-label').onchange = function () { U.setLabel($('set-label').value); };
+    $('btn-token-save').onclick = function () {
+      var r = U.saveToken($('set-token').value, parseInt($('set-days').value, 10));
+      $('set-token').value = '';
+      if (!r.ok) { setMsg(r.error, true); return; }
+      renderUpload(); renderSettings(); setMsg('Token saved on this device. Tap "Test connection".', false);
+    };
+    $('btn-test').onclick = function () { setMsg('Testing\u2026', false); U.testConnection().then(function (r) { renderUpload(); setMsg(r.text, !r.ok); }); };
+    $('btn-forget').onclick = function () { U.forgetToken(); renderUpload(); renderSettings(); setMsg('Token removed from this device. Results waiting to upload stay here.', false); };
+    $('btn-backup').onclick = function () {
+      setMsg('Backing up\u2026', false);
+      U.backupAll(load(KEY_HISTORY, [])).then(function (s) {
+        renderUpload();
+        setMsg(s.kind === 'ok' ? 'Backup done: all ' + (load(KEY_HISTORY, []).length) + ' stored result(s) are in the results repo.' : s.text + (s.added ? ' (' + s.added + ' queued)' : ''), s.kind !== 'ok');
+      });
+    };
+    window.addEventListener('online', function () { renderUpload(); uploadNow(); });
+    window.addEventListener('offline', renderUpload);
+    document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') { uploadNow(); } });
   }
 
   // ---- views ---------------------------------------------------------------------------------
   var view = 'home';
   function show(name) {
     view = name;
-    ['home', 'run', 'summary'].forEach(function (v) { $('view-' + v).hidden = v !== name; });
+    ['home', 'run', 'summary', 'settings'].forEach(function (v) { $('view-' + v).hidden = v !== name; });
     document.body.classList.toggle('running', name === 'run');
     if (name === 'home' && homeTab === 'levels') { renderLevels(); }   // phone layout: title, chips and badge only on home
   }
@@ -234,6 +296,7 @@
     else { b.textContent = 'file mode: saving in browser'; b.className = 'badge warn'; }
     var p = load(KEY_PENDING, []), n = Array.isArray(p) ? p.length : 0;
     $('btn-flush').hidden = !(server.up && n);
+    if (POCKET && U) { return; }   // the pocket gym shows the upload status instead (renderUpload)
     $('data-status').textContent = (n ? n + ' sprint result(s) not yet in data/gym_log.jsonl. ' : 'Nothing waiting to be sent. ') +
       (server.up ? '' : POCKET ? 'Tap "Export sync code" and paste it at home with: ./gym import <code>.' : 'Export JSON to keep a backup; import it later with the server running to merge it (duplicates are skipped).');
   }
@@ -360,6 +423,7 @@
     ab.classList.toggle('on', prefs.auto);
     renderRecent();
     renderConn();
+    renderUpload();
     if (window.GymFound) { GymFound.renderCard(); }
   }
 
@@ -1316,8 +1380,19 @@
       rng: function () { return C.mulberry32(C.randomSeed()); },
       newId: function (mod) { return 'gym-' + mod + '-' + new Date().getTime().toString(36) + '-' + C.uid(C.mulberry32(C.randomSeed())).slice(0, 4); } });
   }
+  if (U) { wireUpload(); }
   show('home');
   renderHome();
+  if (U) { uploadNow(); }   // on app open
+  function followHash() {   // deep links: #quickfire starts the round, #settings opens Settings
+    var h = window.location.hash;
+    if (h !== '#quickfire' && h !== '#settings') { return; }
+    try { window.history.replaceState(null, '', window.location.pathname + window.location.search); } catch (e) { /* ignore */ }
+    if (h === '#quickfire' && window.GymFound && GymFound.startQuickfire) { GymFound.startQuickfire(); }
+    if (h === '#settings' && U) { openSettings(); }
+  }
+  window.addEventListener('hashchange', followHash);
+  followHash();
   ping(function () {
     if (server.up) { flushPending(function () { renderConn(); }); }
     renderConn();
