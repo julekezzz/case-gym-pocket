@@ -1376,6 +1376,12 @@
   }
   if (window.GymFound) {
     GymFound.init({ el: el, today: today, history: function () { var h = load(KEY_HISTORY, []); return Array.isArray(h) ? h : []; },
+      reports: function () { try { var r = JSON.parse(window.localStorage.getItem('casegym.qf.reports.v1') || '{}'); return r && typeof r === 'object' ? r : {}; } catch (e) { return {}; } },
+      report: function (rep) {   // kept locally (the item leaves this device's rounds) and sent through the same outbox as rounds
+        try { var r = JSON.parse(window.localStorage.getItem('casegym.qf.reports.v1') || '{}'); r[rep.item] = Math.max(r[rep.item] || 0, rep.v || 1); window.localStorage.setItem('casegym.qf.reports.v1', JSON.stringify(r)); } catch (e) { /* storage full: the report still goes to the outbox */ }
+        if (demoMode) { return; }
+        if (POCKET && U) { U.add(rep); renderUpload(); U.flush().then(renderUpload); }
+      },
       persist: function (rec, cb) { if (demoMode) { (cb || function () {})('Demo: nothing was saved. It is not in the sync code and counts for no level.'); return; } persistSummary(rec, cb || function () {}); }, conn: renderConn, home: function () { show('home'); renderHome(); },
       rng: function () { return C.mulberry32(C.randomSeed()); },
       newId: function (mod) { return 'gym-' + mod + '-' + new Date().getTime().toString(36) + '-' + C.uid(C.mulberry32(C.randomSeed())).slice(0, 4); } });

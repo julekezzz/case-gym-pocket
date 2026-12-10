@@ -137,7 +137,7 @@
         var o = outbox();
         if (!o.length) { return true; }
         var rec = o[0];
-        return putFile('rounds/' + safeId(rec.id) + '.json', rec, 'round ' + safeId(rec.id)).then(function (r) {
+        return putFile((rec.report ? 'reports/' : 'rounds/') + safeId(rec.id) + '.json', rec, (rec.report ? 'report ' : 'round ') + safeId(rec.id)).then(function (r) {
           if (!r.ok) { last.error = r.kind === 'auth' ? 'auth' : r.kind === 'offline' ? null : 'failed'; return false; }
           var rest = outbox().filter(function (x) { return x.id !== rec.id; });
           put(K_OUTBOX, rest);

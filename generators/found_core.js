@@ -44,7 +44,7 @@
           return;
         }
         if (!s) { s = st[x.id] = { streak: 0, misses: 0, due: rec.date, last: rec.date, n: 0 }; }
-        if (x.ok) { s.streak += 1; } else { s.streak = 0; s.misses += 1; }
+        if (x.ok && !x.unsure) { s.streak += 1; } else if (x.ok) { s.streak = 0; } else { s.streak = 0; s.misses += 1; }   // right but unsure: scheduled like a miss (back after 1 day), not counted as a miss
         s.n += 1;
         s.last = rec.date;
         s.due = addDays(rec.date, INTERVALS[Math.min(s.streak, INTERVALS.length - 1)]);
@@ -155,6 +155,7 @@
    * tiers (lower ones first: still unseen or due; a higher one only when no lower item is left). Inside the current tier the weakest tag fills
    * about half (3 of 5 say, 2 of 5 situation = 5 of 10), the rest is interleaved over the other tags. Due items first (most overdue), then new
    * ones, then the shakiest. rng() in [0,1) breaks ties. weak = { say: tag, situation: tag }, tiers = { say: n, situation: n } (default 1). */
+  var MENU_STYLES = { areas: 1, start: 1, subareas: 1 };   // the 540 menu-ladder items: at most 1 of the 5 situation slots (2 when one is the weakest style)
   function pickRound(items, st, today, weak, rng, n, tiers) {
     n = n || QUICK_ROUND; tiers = tiers || {};
     function rank(it) {
@@ -171,14 +172,24 @@
       var pool = items.filter(function (it) { return it.kind === kind; }), part = [];
       var curPool = pool.filter(function (it) { return (it.tier || 1) === cur; }), othPool = pool.filter(function (it) { return (it.tier || 1) !== cur; });
       var nOther = othPool.length ? Math.max(1, Math.round(quota * OTHER_SHARE)) : 0;
+      var menuN = 0, menuMax = kind === 'situation' ? (MENU_STYLES[weak[kind]] ? Math.floor(quota * 0.4) : Math.max(1, Math.floor(quota * 0.25))) : 99;
+      function allowed(it) { return kind !== 'situation' || !MENU_STYLES[it.tag] || menuN < menuMax; }
+      function pick(it, got) { chosen[it.id] = true; if (kind === 'situation' && MENU_STYLES[it.tag]) { menuN += 1; } got.push(it); }
       function take(list, count, weakFirst) {
         var got = [];
-        if (weakFirst) { sorted(list.filter(function (it) { return it.tag === weak[kind] && !chosen[it.id]; })).slice(0, Math.min(wq, count)).forEach(function (it) { chosen[it.id] = true; got.push(it); }); }
+        if (weakFirst) {
+          sorted(list.filter(function (it) { return it.tag === weak[kind] && !chosen[it.id]; })).forEach(function (it) { if (got.length < Math.min(wq, count) && allowed(it)) { pick(it, got); } });
+        }
         var perTag = {};
         sorted(list.filter(function (it) { return !chosen[it.id]; })).forEach(function (it) { (perTag[it.tag] = perTag[it.tag] || []).push(it); });
         var keys = tagsOf(list, kind).filter(function (t) { return perTag[t] && !(weakFirst && t === weak[kind]); });
         while (got.length < count && keys.some(function (t) { return perTag[t].length; })) {
-          keys.forEach(function (t) { if (perTag[t].length && got.length < count) { var it = perTag[t].shift(); chosen[it.id] = true; got.push(it); } });
+          keys.forEach(function (t) {
+            while (perTag[t].length && got.length < count) {
+              var it = perTag[t].shift();
+              if (allowed(it)) { pick(it, got); break; }
+            }
+          });
         }
         return got;
       }

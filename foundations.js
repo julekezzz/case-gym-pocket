@@ -99,7 +99,9 @@
     st = { mode: mode, results: [], idx: 0, t0: Date.now(), tItem: Date.now(), queue: [], answered: false, lad0: isMenu(mode) ? K.menuLadder(h) : K.ladder(h), sm0: K.summary(ids, K.replay(h), today), flagged: {}, studied: {} };
     if (mode === 'quick') {
       if (!sitReady()) { return; }
-      var picked = K.pickRound(D.sit, K.replay(h), today, { say: K.weakestTag(h, D.sit, 'say'), situation: K.weakestTag(h, D.sit, 'situation') }, rng, SESSION_N.quick, K.tiersOf(h, D.sit));
+      var held = host.reports ? host.reports() : {};
+      var pool = D.sit.filter(function (it) { return !(held[it.id] !== undefined && (it.v || 1) <= held[it.id]); });   // reported and not yet fixed
+      var picked = K.pickRound(pool, K.replay(h), today, { say: K.weakestTag(h, D.sit, 'say'), situation: K.weakestTag(h, D.sit, 'situation') }, rng, SESSION_N.quick, K.tiersOf(h, D.sit));
       st.queue = picked.map(function (it) { return { id: it.id, retry: false }; });
     } else if (mode === 'review' || mode === 'cards') {
       var q = K.queue(ids, K.replay(h), today), n = SESSION_N[mode];
@@ -199,28 +201,93 @@
     if (it.table && it.situation) { f.mid.appendChild(sitTable(it.table)); }
     f.mid.appendChild(el('p', it.situation ? 'found-ask' : 'found-q', it.q));
     if (it.table && !it.situation) { f.mid.appendChild(sitTable(it.table)); }
-    var order = shuffle([0, 1, 2, 3], rng), list = el('div', 'found-opts');
+    var order = shuffle([0, 1, 2, 3], rng), list = el('div', 'found-opts'), peek = null, rec = null;
     order.forEach(function (oi, pos) {
-      var b = btn(String.fromCharCode(65 + pos) + '. ' + it.options[oi], 'found-opt', function () {
-        if (st.answered) { return; }
+      var letter = String.fromCharCode(65 + pos);
+      var b = btn(letter + '. ' + it.options[oi], 'found-opt', function () {
+        if (st.answered) { showWhy(oi, pos, b); return; }   // after the answer every option is tappable: its own explanation
         st.answered = true;
         var ok = oi === it.answer;
-        record(it.id, ok, cur.retry ? { retry: true } : null);
-        Array.prototype.forEach.call(list.children, function (c, p) { c.disabled = true; if (order[p] === it.answer) { c.classList.add('right'); } else if (c === b) { c.classList.add('wrong'); } });
+        rec = record(it.id, ok, cur.retry ? { retry: true } : null);
+        Array.prototype.forEach.call(list.children, function (c, p) { c.setAttribute('aria-live', 'off'); if (order[p] === it.answer) { c.classList.add('right'); } else if (c === b) { c.classList.add('wrong'); } });
         explain(f, ok, it.why, it.cite, [!ok && it.why_wrong && it.why_wrong[oi] ? 'Your pick: ' + it.why_wrong[oi] : '', it.sayit ? 'Say it like this: ' + it.sayit : '']);
+        if (it.why_wrong) { f.mid.appendChild(el('p', 'muted small found-tap', 'Tap any option to see why')); peek = el('div', 'found-peek off'); f.mid.appendChild(peek); }
         if (!ok && !cur.retry) { var at = Math.min(st.queue.length, st.idx + 4); st.queue.splice(at, 0, { id: it.id, retry: true }); }
+        if (!cur.retry) { f.mid.appendChild(unsureToggle(cur, rec, ok)); }
+        f.mid.appendChild(reportBlock(it));
         nextBtn(f.foot);
       });
       list.appendChild(b);
     });
+    function showWhy(oi, pos, b) {
+      if (!peek) { return; }
+      Array.prototype.forEach.call(list.children, function (c) { c.classList.remove('peek'); });
+      b.classList.add('peek');
+      var best = oi === it.answer, txt = best ? it.why : (it.why_wrong && it.why_wrong[oi]) || '';
+      clear(peek);
+      peek.className = 'found-peek ' + (best ? 'good' : 'bad');
+      peek.appendChild(el('p', 'verdict ' + (best ? 'good' : 'bad'), 'Option ' + String.fromCharCode(65 + pos) + (best ? ' is the best answer' : ' is weaker')));
+      peek.appendChild(el('p', null, txt || 'No note for this option.'));
+      peek.scrollIntoView && peek.scrollIntoView({ block: 'nearest' });
+    }
     f.mid.appendChild(list);
   }
+  /* "I was unsure": a right-but-unsure answer still counts as right (accuracy, level), but is scheduled like a miss: back later in this round and after 1 day. */
+  function unsureToggle(cur, rec, ok) {
+    var b = btn('I was unsure: off', 'quiet found-unsure', null), added = null;
+    b.setAttribute('aria-pressed', 'false');
+    b.onclick = function () {
+      var on = b.getAttribute('aria-pressed') !== 'true';
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      b.textContent = 'I was unsure: ' + (on ? 'on' : 'off');
+      b.classList.toggle('on', on);
+      if (on) {
+        rec.unsure = true;
+        if (ok && !cur.retry) { added = { id: rec.id, retry: true, unsure: true }; st.queue.splice(Math.min(st.queue.length, st.idx + 4), 0, added); }
+      } else {
+        delete rec.unsure;
+        if (added) { var i = st.queue.indexOf(added); if (i >= 0) { st.queue.splice(i, 1); } added = null; }
+      }
+    };
+    return b;
+  }
+  var REPORT_REASONS = [['wrong', 'Wrong answer'], ['easy', 'Too easy'], ['unclear', 'Unclear'], ['other', 'Other']];
+  /* "Report this question": goes through the outbox like a round; the item stays out of your rounds until it is fixed (its version goes up). */
+  function reportBlock(it) {
+    var box = el('div', 'found-report'), open = btn('Report this question', 'quiet found-report-link', null);
+    open.onclick = function () {
+      clear(box);
+      box.appendChild(el('p', 'small', 'What is wrong with this question?'));
+      var picked = null, row = el('div', 'found-row');
+      REPORT_REASONS.forEach(function (r) {
+        var rb = btn(r[1], 'found-reason', function () { picked = r[0]; Array.prototype.forEach.call(row.children, function (c) { c.classList.remove('sel'); c.setAttribute('aria-pressed', 'false'); }); rb.classList.add('sel'); rb.setAttribute('aria-pressed', 'true'); send.disabled = false; });
+        rb.setAttribute('aria-pressed', 'false');
+        row.appendChild(rb);
+      });
+      box.appendChild(row);
+      var note = el('textarea', 'found-note-in'); note.rows = 2; note.maxLength = 300; note.placeholder = 'Optional note'; note.setAttribute('aria-label', 'Optional note');
+      box.appendChild(note);
+      var send = btn('Send report', 'big', function () {
+        if (!picked) { return; }
+        var rep = { id: 'rep-' + it.id + '-' + Date.now().toString(36), report: true, item: it.id, v: it.v || 1, reason: picked, note: (note.value || '').trim().slice(0, 300), date: host.today() };
+        if (host.report) { host.report(rep); }
+        clear(box);
+        box.appendChild(el('p', 'verdict good', 'Reported. This question stays out of your rounds until it is fixed.'));
+      });
+      send.disabled = true;
+      var cancel = btn('Cancel', 'quiet', function () { clear(box); box.appendChild(open); });
+      var r2 = el('div', 'found-row'); r2.appendChild(send); r2.appendChild(cancel); box.appendChild(r2);
+    };
+    box.appendChild(open);
+    return box;
+  }
   function sitTable(t) {
-    var tb = el('table', 'found-table'), hr = el('tr');
+    var wrap = el('div', 'found-table-wrap'), tb = el('table', 'found-table'), hr = el('tr');
     (t.head || []).forEach(function (c) { hr.appendChild(el('th', null, String(c))); });
     tb.appendChild(hr);
     (t.rows || []).forEach(function (r) { var tr = el('tr'); r.forEach(function (c) { tr.appendChild(el('td', null, String(c))); }); tb.appendChild(tr); });
-    return tb;
+    wrap.appendChild(tb);
+    return wrap;
   }
   function explain(f, ok, why, cite, notes) {
     var box = el('div', 'found-explain ' + (ok ? 'good' : 'bad'));
@@ -455,7 +522,7 @@
     var secs = Math.round((Date.now() - s.t0) / 100) / 10;
     var modName = s.mode === 'quick' ? 'quickfire' : s.mode === 'review' ? 'foundations' : s.mode === 'cards' ? 'foundations-cards' : modFor(s.mode);
     var rec = { id: host.newId(modName), date: host.today(), module: modName, items: items, correct: correct, seconds: secs, accuracy: items ? Math.round(correct / items * 1000) / 1000 : 0,
-      results: res.map(function (r) { var o = { id: r.id, ok: r.ok, s: r.s }; if (r.retry) { o.retry = true; } if (r.self) { o.self = true; } if (r.typed) { o.typed = r.typed; } return o; }),
+      results: res.map(function (r) { var o = { id: r.id, ok: r.ok, s: r.s }; if (r.retry) { o.retry = true; } if (r.unsure) { o.unsure = true; } if (r.self) { o.self = true; } if (r.typed) { o.typed = r.typed; } return o; }),
       source: 'pocket' };
     if (early) { rec.notes = 'ended early'; }
     host.persist(rec, function (msg) { var n = $('found-saved'); if (n) { n.textContent = msg; } host.conn(); });
