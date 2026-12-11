@@ -132,6 +132,15 @@
   function sigLimit(level) { return level <= 3 ? 2 : 3; }
   function calibLabel(level) { return level <= 3 ? 'interview level' : 'beyond typical interview level'; }
 
+  /* Is the typed number right? A fall with sign_free accepts 25 and -25 (the sign alone is never the mistake). */
+  function isCorrect(value, item) {
+    if (!isFinite(value) || value === 0) { return false; }
+    if (item.sign_free) { value = (item.answer < 0 ? -1 : 1) * Math.abs(value); }
+    var rel = Math.abs(value - item.answer) / Math.abs(item.answer);
+    var sameMagnitude = Math.round(Math.log10(Math.abs(value / item.answer))) === 0;
+    return rel <= item.tolerance && sameMagnitude && (value > 0) === (item.answer > 0);
+  }
+
   // ---- why was my number wrong? (verdict line) -----------------------------------------------------
   var SCALE_WORD = { 3: 'thousand', 6: 'million', 9: 'billion', 12: 'trillion' };
   var SCALE_ABBR = { 3: 'k', 6: 'm', 9: 'bn', 12: 'tn' };
@@ -139,7 +148,9 @@
   /* Returns {text, kind, exact} where kind is one of 'typo', 'magnitude', 'operator', 'sign', 'slip', 'other'. */
   function explainMiss(value, item, raw) {
     if (!isFinite(value) || value === 0) { return { text: 'Not a usable number.', kind: 'other' }; }
-    var ans = item.answer, ratio = value / ans;
+    var ans = item.answer;
+    if (item.sign_free) { value = (ans < 0 ? -1 : 1) * Math.abs(value); }   // the sign alone is never the mistake on a fall
+    var ratio = value / ans;
     if (ratio < 0 && Math.abs(Math.abs(ratio) - 1) <= Math.max(0.02, item.tolerance)) { return { text: 'Wrong sign: the answer is ' + (ans > 0 ? 'positive' : 'negative') + '.', kind: 'sign' }; }
     var k = Math.round(Math.log10(Math.abs(ratio)));
     var near = Math.abs(Math.abs(ratio) / Math.pow(10, k) - 1);
@@ -250,6 +261,7 @@
     if (body.exhibit) { item.exhibit = body.exhibit; }
     if (body.choice_only) { item.choice_only = true; }
     if (body.self_graded) { item.self_graded = true; }
+    if (body.sign_free) { item.sign_free = true; }   // a fall: 25 and -25 are both right
     item.answer_text = body.answer_text || show(item.answer, item.unit, lang);
     /* Unit rule: every item says "unit given: X" (the question names the unit, so it is printed as a fixed suffix and
      * never typed) or "unit required" (the magnitude is the point: type k / m / bn or the full number). Only a plain
@@ -286,7 +298,7 @@
   return {
     mulberry32: mulberry32, randomSeed: randomSeed, ri: ri, pick: pick, chance: chance, shuffle: shuffle,
     uid: uid, clean: clean, pow10: pow10, roundSig: roundSig, sigSplit: sigSplit,
-    makeSplit: makeSplit, gradeSplit: gradeSplit, splitEasyText: splitEasyText, sigDigits: sigDigits, sigLimit: sigLimit, calibLabel: calibLabel, explainMiss: explainMiss, KNOWN_FRACTIONS: KNOWN_FRACTIONS,
+    makeSplit: makeSplit, gradeSplit: gradeSplit, splitEasyText: splitEasyText, sigDigits: sigDigits, sigLimit: sigLimit, calibLabel: calibLabel, explainMiss: explainMiss, isCorrect: isCorrect, KNOWN_FRACTIONS: KNOWN_FRACTIONS,
     num: num, scaled: scaled, money: money, pct: pct, show: show,
     setupOptions: setupOptions, finish: finish, makeGenerate: makeGenerate, EN: EN, NL: NL
   };

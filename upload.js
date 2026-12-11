@@ -8,7 +8,7 @@
   else { root.GymUpload = mod; }
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
-  var K_OUTBOX = 'casegym.upload.outbox.v1', K_DONE = 'casegym.upload.done.v1', K_TOKEN = 'casegym.upload.token.v1',
+  var K_OUTBOX = 'casegym.upload.outbox.v1', K_DONE = 'casegym.upload.done.v1', K_LAST = 'casegym.upload.last.v1', K_TOKEN = 'casegym.upload.token.v1',
     K_DEVICE = 'casegym.upload.device.v1', K_SET = 'casegym.upload.settings.v1';
   var API = 'https://api.github.com', REPO_NAME = 'case-gym-sync', DEFAULT_DAYS = 120, WARN_DAYS = 14, DAY = 86400000;
   var LABELS = ['phone', 'laptop'];
@@ -141,11 +141,29 @@
           if (!r.ok) { last.error = r.kind === 'auth' ? 'auth' : r.kind === 'offline' ? null : 'failed'; return false; }
           var rest = outbox().filter(function (x) { return x.id !== rec.id; });
           put(K_OUTBOX, rest);
-          var d = done(); d[rec.id] = 1; put(K_DONE, d);
+          var d = done(); d[rec.id] = 1; put(K_DONE, d); put(K_LAST, { t: now() });
           return loop();
         });
       }).then(function () { busy = null; return status(); }, function () { busy = null; last.error = 'failed'; return status(); });
       return busy;
+    }
+    /* "Last upload: <time> · <N> rounds on GitHub". The time is kept on the phone; the count is read from the results repo
+     * (the rounds/ folder, test files not counted). remoteCount() resolves { ok: true, n } or { ok: false } (offline, no token, error). */
+    function lastUpload() { var l = get(K_LAST, null); return l && l.t ? l.t : null; }
+    function remoteCount() {
+      var r = repo();
+      if (!hasToken() || !r || !online()) { return Promise.resolve({ ok: false }); }
+      return Promise.resolve().then(function () {
+        return doFetch('https://api.github.com/repos/' + r + '/contents/rounds?per_page=1000', { method: 'GET', headers: headers() });
+      }).then(function (res) {
+        if (res.status === 404) { return { ok: true, n: 0 }; }
+        if (res.status !== 200) { return { ok: false }; }
+        return res.json().then(function (list) {
+          var n = Array.isArray(list) ? list.filter(function (f) { return f && /\.json$/.test(f.name) && f.name.indexOf('_test-') !== 0; }).length : 0;
+          put(K_LAST, Object.assign({}, get(K_LAST, {}), { n: n, checked: now() }));
+          return { ok: true, n: n };
+        });
+      }).then(null, function () { return { ok: false }; });
     }
     /* One-time backup: put every locally stored record into the outbox (ids already confirmed are skipped), then flush. */
     function backupAll(records) {
@@ -169,7 +187,7 @@
         return { ok: false, kind: r.kind, text: 'Could not reach the repo (' + r.detail + '). Try again.' };
       });
     }
-    return { add: add, pending: pending, flush: flush, status: status, backupAll: backupAll, testConnection: testConnection, saveToken: saveToken,
+    return { add: add, pending: pending, flush: flush, status: status, backupAll: backupAll, testConnection: testConnection, lastUpload: lastUpload, remoteCount: remoteCount, saveToken: saveToken,
       forgetToken: forgetToken, hasToken: hasToken, maskedToken: maskedToken, expiry: expiry, deviceId: deviceId, label: label, setLabel: setLabel,
       repo: repo, setRepo: setRepo, busy: function () { return !!busy; } };
   }

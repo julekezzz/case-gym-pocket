@@ -97,6 +97,7 @@
     if (!ready()) { return; }
     var rng = rngNew(), h = history(), today = host.today(), ids = D.items.map(function (x) { return x.id; });
     st = { mode: mode, results: [], idx: 0, t0: Date.now(), tItem: Date.now(), queue: [], answered: false, lad0: isMenu(mode) ? K.menuLadder(h) : K.ladder(h), sm0: K.summary(ids, K.replay(h), today), flagged: {}, studied: {} };
+    if (mode === 'quick') { st.levels = { say: K.tierState(h, D.sit, 'say').tier, situation: K.tierState(h, D.sit, 'situation').tier }; }
     if (mode === 'quick') {
       if (!sitReady()) { return; }
       var held = host.reports ? host.reports() : {};
@@ -521,10 +522,14 @@
     var real = res.filter(function (r) { return !r.retry; }), items = real.length, correct = real.filter(function (r) { return r.ok; }).length;
     var secs = Math.round((Date.now() - s.t0) / 100) / 10;
     var modName = s.mode === 'quick' ? 'quickfire' : s.mode === 'review' ? 'foundations' : s.mode === 'cards' ? 'foundations-cards' : modFor(s.mode);
+    var times = real.map(function (r) { return r.s; }).filter(function (x) { return typeof x === 'number'; }).sort(function (a, b) { return a - b; });
+    var med = times.length ? (times.length % 2 ? times[(times.length - 1) / 2] : (times[times.length / 2 - 1] + times[times.length / 2]) / 2) : 0;
     var rec = { id: host.newId(modName), date: host.today(), module: modName, items: items, correct: correct, seconds: secs, accuracy: items ? Math.round(correct / items * 1000) / 1000 : 0,
+      median_seconds: Math.round(med * 10) / 10,
       results: res.map(function (r) { var o = { id: r.id, ok: r.ok, s: r.s }; if (r.retry) { o.retry = true; } if (r.unsure) { o.unsure = true; } if (r.self) { o.self = true; } if (r.typed) { o.typed = r.typed; } return o; }),
       source: 'pocket' };
     if (early) { rec.notes = 'ended early'; }
+    if (s.levels) { rec.levels = s.levels; }
     host.persist(rec, function (msg) { var n = $('found-saved'); if (n) { n.textContent = msg; } host.conn(); });
     summary(s, rec, items, correct);
   }

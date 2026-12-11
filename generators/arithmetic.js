@@ -225,10 +225,18 @@
     steps.push('Divide by the OLD value (the base): ' + f(d) + ' ÷ ' + f(o) + ' = ' + num(clean(d / o), 'en', 4) + ' = ' + num(ans, 'en', 3) + '%.');
     var so = (ans > 0 ? 'Revenue growing ' : 'Revenue falling ') + num(Math.abs(ans), 'en', 3) + '% means ' + f(Math.abs(d)) + ' ' + (ans > 0 ? 'more' : 'less') + ' per year; ' +
       (ans < 0 ? 'winning it back needs +' + num(clean((o / n - 1) * 100), 'en', 3) + '%, not +' + num(Math.abs(ans), 'en', 3) + '%.' : 'the next year starts from the higher base ' + f(n) + '.');
-    return {
-      params: { old: o, 'new': n }, prompt: (money ? 'Revenue moved from ' + E(o) + ' to ' + E(n) : 'From ' + en(o) + ' to ' + en(n)) + ': % change?', answer: ans, unit: '%',
-      unit_hint: 'in %, negative for a fall (e.g. -20)', tags: TAG_PCT, solution: steps, sowhat: so
-    };
+    var from = money ? 'Revenue moved from ' + E(o) + ' to ' + E(n) : 'From ' + en(o) + ' to ' + en(n);
+    var body = { params: { old: o, 'new': n }, prompt: from + ': % change?', answer: ans, unit: '%',
+      unit_hint: 'in %, negative for a fall (e.g. -20)', tags: TAG_PCT, solution: steps, sowhat: so };
+    if (ans < 0) {   // a fall: the sign alone never decides it. Directed wording asks for the size; "% change?" accepts 25 and -25
+      body.sign_free = true;
+      if (C.chance(rng, 0.5)) {
+        body.prompt = from + ': by what % did ' + (money ? 'revenue' : 'it') + ' fall?';
+        body.unit_hint = 'in %, as a positive number (e.g. 20)';
+        body.answer_text = 'a fall of ' + num(Math.abs(ans), 'en', 3) + '%';
+      } else { body.unit_hint = 'in %: -20 and 20 both count for a fall'; }
+    }
+    return body;
   }
 
   // ---- fraction <-> % -----------------------------------------------------------------------
@@ -314,14 +322,21 @@
     for (var j = 0; j < cuts.length; j++) { w.push((cuts[j] - prev) * step); prev = cuts[j]; }
     return w;
   }
+  var MIN_MARGIN_GAP = 3;   // percentage points between any two segment margins in a blended-margin item
   function weightedAvg(rng, L) {
     var k = L <= 2 ? 2 : (L <= 4 ? 3 : 4), ctx = pick(rng, ['margin', 'price']), w, v = [], labels = ['A', 'B', 'C', 'D'];
     var counts = (L === 4);
     if (counts) { w = []; for (var i = 0; i < k; i++) { w.push(ri(rng, 1, 9) * 100); } }
     else { w = splitShares(rng, k, L === 1 ? 25 : (L <= 3 ? 10 : 5)); if (w.indexOf(0) >= 0) { return null; } }
     for (var j = 0; j < k; j++) {
-      if (ctx === 'margin') { v.push(L <= 3 ? ri(rng, 1, 9) * 5 : ri(rng, 4, 45)); }
-      else { v.push(L <= 3 ? ri(rng, 1, 10) * 10 : (L === 5 ? ri(rng, 25, 180) / 2 : ri(rng, 5, 60))); }
+      var cand, tries = 0, apart;
+      do {   // equal segment values make the blend trivially equal to them: margins differ by 3+ points, prices must differ
+        cand = ctx === 'margin' ? (L <= 3 ? ri(rng, 1, 9) * 5 : ri(rng, 4, 45)) : (L <= 3 ? ri(rng, 1, 10) * 10 : (L === 5 ? ri(rng, 25, 180) / 2 : ri(rng, 5, 60)));
+        apart = v.every(function (x) { return Math.abs(x - cand) >= (ctx === 'margin' ? MIN_MARGIN_GAP : 1); });
+        tries++;
+      } while (!apart && tries < 200);
+      if (!apart) { return null; }
+      v.push(cand);
     }
     var sw = 0, swv = 0, parts = [];
     for (var m = 0; m < k; m++) { sw += w[m]; swv += w[m] * v[m]; }

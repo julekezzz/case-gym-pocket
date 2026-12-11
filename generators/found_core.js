@@ -205,9 +205,32 @@
     while (all.length) { out.push(all.splice(Math.floor(rng() * all.length), 1)[0]); }
     return out;
   }
+  /* One line of the "Recent sprints" list. Quickfire and foundations records keep per-item times in results[].s: the median
+   * is read from there when the record has no median_seconds, and levels read "say it L1 · situation L1" (nothing at all
+   * when a record has none, never "Lundefined"). */
+  function medianOf(xs) {
+    if (!xs.length) { return null; }
+    var s = xs.slice().sort(function (a, b) { return a - b; }), m = Math.floor(s.length / 2);
+    return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+  }
+  function recentLine(r, label) {
+    var times = (r.results || []).filter(function (x) { return !x.retry && typeof x.s === 'number'; }).map(function (x) { return x.s; });
+    var med = r.median_seconds > 0 ? r.median_seconds : medianOf(times);
+    var parts = [r.date, label || r.module, r.correct + '/' + r.items];
+    if (med !== null && med !== undefined) { parts.push('median ' + (Math.round(med * 10) / 10).toFixed(1) + ' s'); }
+    if (r.levels && typeof r.levels === 'object') {
+      var lv = [];
+      if (r.levels.say) { lv.push('say it L' + r.levels.say); }
+      if (r.levels.situation) { lv.push('situation L' + r.levels.situation); }
+      if (lv.length) { parts.push(lv.join(' \u00b7 ')); }
+    } else if (typeof r.level_start === 'number') {
+      parts.push('L' + r.level_start + (typeof r.level_end === 'number' && r.level_end !== r.level_start ? '\u2192' + r.level_end : ''));
+    }
+    return parts.join(' \u00b7 ');
+  }
   var MENU_LADDER = ['type', 'buckets', 'subs', 'start', 'produce'];
   function ladder(records) { return ladderOf(records, 'ladder', LADDER); }
   function menuLadder(records) { return ladderOf(records, 'menu', MENU_LADDER); }
   return { INTERVALS: INTERVALS, LADDER: LADDER, UNLOCK_ACC: UNLOCK_ACC, UNLOCK_SESSIONS: UNLOCK_SESSIONS, MIN_ITEMS: MIN_ITEMS,
-    MASTERED_STREAK: MASTERED_STREAK, KINDS: KINDS, tierState: tierState, tiersOf: tiersOf, tagStats: tagStats, weakestTag: weakestTag, pickRound: pickRound, QUICK_ROUND: QUICK_ROUND, addDays: addDays, replay: replay, queue: queue, summary: summary, lastAccuracy: lastAccuracy, ladder: ladder, menuLadder: menuLadder, MENU_LADDER: MENU_LADDER };
+    MASTERED_STREAK: MASTERED_STREAK, KINDS: KINDS, tierState: tierState, tiersOf: tiersOf, tagStats: tagStats, weakestTag: weakestTag, pickRound: pickRound, QUICK_ROUND: QUICK_ROUND, recentLine: recentLine, addDays: addDays, replay: replay, queue: queue, summary: summary, lastAccuracy: lastAccuracy, ladder: ladder, menuLadder: menuLadder, MENU_LADDER: MENU_LADDER };
 });

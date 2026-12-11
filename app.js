@@ -120,12 +120,7 @@
     if (m[1] && m[1] !== '+') { v = -v; }
     return v;
   }
-  function isCorrect(value, item) {
-    if (!isFinite(value) || value === 0) { return false; }
-    var rel = Math.abs(value - item.answer) / Math.abs(item.answer);
-    var sameMagnitude = Math.round(Math.log10(Math.abs(value / item.answer))) === 0;
-    return rel <= item.tolerance && sameMagnitude && (value > 0) === (item.answer > 0);
-  }
+  function isCorrect(value, item) { return C.isCorrect(value, item); }
   /* Units: an item either names its unit ("unit given": printed as a fixed suffix, never typed) or the magnitude is the
    * point ("unit required": type k / m / bn or the full number; a wrong magnitude is a miss, tagged order of magnitude). */
   function unitRequired(item) { return item.unit_mode === 'required'; }
@@ -214,7 +209,7 @@
     if (POCKET && U) {   // every finished round goes into the outbox, then up to the results repo when online
       U.add(rec);
       renderUpload();
-      U.flush().then(renderUpload);
+      U.flush().then(function () { renderUpload(); refreshRemote(); });
       return cb('Saved on this device. ' + (U.hasToken() ? 'Uploading to your results repo\u2026 (status on the home screen)' : 'Upload is not set up yet (Settings); until then use Export a sync code (Results and backup).'));
     }
     if (!server.up) { addPending(rec); return cb(POCKET ? 'Saved in this browser. Export a sync code (Results and backup) to bring it home.' : viaServer() ? 'Server not reachable: saved in this browser; it will be sent next time.' : 'Opened as a file: saved in this browser. Use Export JSON to back it up.'); }
@@ -230,9 +225,26 @@
         online: function () { return navigator.onLine !== false; }, hostname: window.location.hostname });
     } catch (e) { U = null; }
   }
+  var remote = { state: 'idle', n: 0 };   // count of rounds in the results repo: idle | ok | failed
+  function fmtWhen(t) {
+    var d = new Date(t), mo = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getMonth()];
+    return d.getDate() + ' ' + mo + ' ' + (d.getHours() < 10 ? '0' : '') + d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes();
+  }
+  function uploadLine() {
+    var t = U.lastUpload(), head = 'Last upload: ' + (t ? fmtWhen(t) : 'none yet on this phone');
+    if (remote.state === 'ok') { return head + ' \u00b7 ' + remote.n + ' round' + (remote.n === 1 ? '' : 's') + ' on GitHub'; }
+    if (remote.state === 'failed') { return head + ' \u00b7 couldn\u2019t check GitHub'; }
+    return U.hasToken() ? head + ' \u00b7 checking GitHub\u2026' : head;
+  }
+  function refreshRemote() {
+    if (!U) { return; }
+    U.remoteCount().then(function (r) { remote = r.ok ? { state: 'ok', n: r.n } : { state: U.hasToken() ? 'failed' : 'idle', n: 0 }; renderUpload(); });
+  }
   function renderUpload() {
     $('upload-row').hidden = !U;
     if (!U) { return; }
+    $('upload-last').textContent = uploadLine();
+    if (POCKET) { $('conn').hidden = true; }   // the upload status replaces the old "saved in this browser" badge
     var s = U.status(), b = $('upload-status');
     b.textContent = s.text;
     b.className = 'upstat ' + s.kind;
@@ -241,7 +253,7 @@
     if (!$('view-settings').hidden) { renderSettings(); }
     if (POCKET && U) { $('data-status').textContent = s.text + '.'; }
   }
-  function uploadNow() { if (U) { U.flush().then(renderUpload); renderUpload(); } }
+  function uploadNow() { if (U) { U.flush().then(function () { renderUpload(); refreshRemote(); }); renderUpload(); } }
   function renderSettings() {
     if (!U) { return; }
     var ex = U.expiry();
@@ -433,9 +445,8 @@
     var h = load(KEY_HISTORY, []);
     if (!Array.isArray(h) || !h.length) { ol.appendChild(el('li', 'muted', 'No sprints yet.')); return; }
     h.slice(-8).reverse().forEach(function (r) {
-      var mi = moduleInfo(r.module);
-      ol.appendChild(el('li', null, r.date + ' · ' + (mi ? mi.letter + '. ' + mi.title : r.module) + ' · ' + r.correct + '/' + r.items +
-        ' · median ' + fmtSecs(r.median_seconds || 0) + ' · L' + r.level_start + (r.level_end !== r.level_start ? '→' + r.level_end : '')));
+      var mi = moduleInfo(r.module), K = G.foundcore;
+      ol.appendChild(el('li', null, K.recentLine(r, mi ? mi.letter + '. ' + mi.title : (r.module === 'quickfire' ? 'Quickfire' : r.module))));
     });
   }
 
@@ -806,6 +817,7 @@
       v.className = 'verdict bad';
     }
     if (res.ok && run.splitGrade && !run.splitGrade.easy) { v.textContent += " · Works, but there's an easier split"; }
+    if (res.ok && item.sign_free) { v.textContent += ' · a fall of ' + Math.abs(item.answer) + '%'; }
     if (res.ok && res.seconds > tgt) { v.textContent += ' (over the ' + tgt + ' s target)'; }
     var cmp = $('compare');
     clear(cmp);
@@ -1380,7 +1392,7 @@
       report: function (rep) {   // kept locally (the item leaves this device's rounds) and sent through the same outbox as rounds
         try { var r = JSON.parse(window.localStorage.getItem('casegym.qf.reports.v1') || '{}'); r[rep.item] = Math.max(r[rep.item] || 0, rep.v || 1); window.localStorage.setItem('casegym.qf.reports.v1', JSON.stringify(r)); } catch (e) { /* storage full: the report still goes to the outbox */ }
         if (demoMode) { return; }
-        if (POCKET && U) { U.add(rep); renderUpload(); U.flush().then(renderUpload); }
+        if (POCKET && U) { U.add(rep); renderUpload(); U.flush().then(function () { renderUpload(); refreshRemote(); }); }
       },
       persist: function (rec, cb) { if (demoMode) { (cb || function () {})('Demo: nothing was saved. It is not in the sync code and counts for no level.'); return; } persistSummary(rec, cb || function () {}); }, conn: renderConn, home: function () { show('home'); renderHome(); },
       rng: function () { return C.mulberry32(C.randomSeed()); },
